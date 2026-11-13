@@ -224,9 +224,9 @@ class nameSetUp:
                 key = self.lowerAlpFormat.strip("{}")
                 formatDict[key] = current_lower
 
-            #if self.nameFormat:
-            #    key = self.nameFormat.strip("{}")
-            #    formatDict[key] = item
+            if self.nameFormat:
+                key = self.nameFormat.strip("{}")
+                formatDict[key] = item
 
             renameString = self.fullString.format(**formatDict)
             if setUniqueName:
@@ -235,7 +235,7 @@ class nameSetUp:
                 self.task.append((item, renameString ))
 
 
-            if self.numberFormat:
+            if is_num:
                 current_num += 1
                 if current_num > self.endNum:
                     current_num = self.startNum

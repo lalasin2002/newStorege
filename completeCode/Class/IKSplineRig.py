@@ -12,7 +12,7 @@ class IKspline:
         [메서드 설명]
         - __init__: 조인트 리스트와 네이밍을 설정합
             - Jntlst (list): IK Spline을 적용할 조인트 리스트 요소가 3개 이상있어야함
-            - PrefixName (str, optional): 생성되는 조인트 및 노드의 접두사 (기본값: None)\n
+            - PrefixName (str, optional): 생성되는 리그 노드의 접두사 (기본값: None)\n
         [메서드 종류]
         - setAxis : 조인트 체인의 주 방향 설정, 스트래치 및 볼륨메 설정에 필요.
         - setScaleDefault : 스트레치 및 볼륨메 스케일조정 오브젝트 생성.
@@ -23,7 +23,30 @@ class IKspline:
         
 
         '''
-        self.Jntlst = Jntlst
+        if not isinstance(Jntlst, (list, tuple)):
+            raise TypeError("Jntlst must be a list or tuple of joint nodes.")
+        if not Jntlst:
+            raise ValueError("Jntlst is empty.")
+
+        missingItems = [item for item in Jntlst if not cmds.objExists(item)]
+        if missingItems:
+            raise ValueError(
+                "Jntlst contains missing nodes: {}".format(", ".join(missingItems))
+            )
+
+        nonJointItems = [
+            item for item in Jntlst if cmds.objectType(item) != "joint"
+        ]
+        if nonJointItems:
+            raise TypeError(
+                "Jntlst accepts joint nodes only: {}".format(
+                    ", ".join(nonJointItems)
+                )
+            )
+
+        # 검증을 통과한 조인트의 이름과 순서를 그대로 보존합니다.
+        # IK Spline 빌드는 기존 joint를 rename하지 않습니다.
+        self.Jntlst = list(Jntlst)
         self.Crv = None
         self.Root = None
         self.IK = None
@@ -58,7 +81,9 @@ class IKspline:
         self.NamingFormat = "{item}{count}{name}"
         self.IsNamingFormat = True
         self.PrefixName = PrefixName
-        self.NamingItem = self.Jntlst[0] if self.Jntlst else ""
+        # 생성되는 커브/IK/유틸리티 노드에는 DAG 경로가 아닌 루트 조인트의
+        # 실제 이름을 네이밍 기준으로 사용합니다.
+        self.NamingItem = self.Jntlst[0].rsplit("|", 1)[-1] if self.Jntlst else ""
 
         
             
@@ -91,19 +116,6 @@ class IKspline:
         self.ExpTotal += self.ExpFuncSetRange
         self.ExpTotal += self.ExpFuncBlend
 
-        reNameJnts= []
-        for i , x in enumerate(self.Jntlst):
-            #print (x)
-            reNameString = self._setNameingFormat(
-                item = x,
-                count = "_" + str(i +1).zfill(2),
-                name = "_Jnt",
-                prefix = self.PrefixName
-            )
-            Jnt = cmds.rename(x ,reNameString )
-            reNameJnts.append(Jnt)
-
-        self.Jntlst = reNameJnts
         if len(self.Jntlst) > 0 and cmds.objectType(self.Jntlst[0]) == "joint":
             self.Root = self.Jntlst[0]
 
@@ -290,11 +302,21 @@ class IKspline:
                 if self.ScaleDefault is None:
                     self.setScaleDefault()
                 OldPOCIF = None
+                OldJntName = None
                 Parameter = 0
 
                 for i , Jnt in enumerate(self.Jntlst):
-                    DM = cmds.createNode("decomposeMatrix" , n = self._setNameingFormat(self.NamingItem, "_" + str(i+1).zfill(2), "_DM", self.PrefixName))
-                    NPOC = cmds.createNode("nearestPointOnCurve" , n = self._setNameingFormat(self.NamingItem, "_" + str(i+1).zfill(2), "_NPOC", self.PrefixName))
+                    # 각 utility node는 번호나 약어 대신 대응하는 원본 조인트의
+                    # leaf 이름과 실제 node type을 사용합니다.
+                    JntName = Jnt.rsplit("|", 1)[-1]
+                    DM = cmds.createNode(
+                        "decomposeMatrix",
+                        n = "{}_decomposeMatrix".format(JntName)
+                    )
+                    NPOC = cmds.createNode(
+                        "nearestPointOnCurve",
+                        n = "{}_nearestPointOnCurve".format(JntName)
+                    )
                     cmds.connectAttr(self.Crv[1] + ".worldSpace[0]" , NPOC + ".inputCurve" ,f =1)
                     cmds.connectAttr(Jnt + ".worldMatrix[0]" , DM + ".inputMatrix")
 
@@ -307,18 +329,25 @@ class IKspline:
                     except:
                         pass
 
-                    POCIF = cmds.createNode("pointOnCurveInfo" , n = self._setNameingFormat(self.NamingItem, "_" + str(i+1).zfill(2), "_POCIF", self.PrefixName))
+                    POCIF = cmds.createNode(
+                        "pointOnCurveInfo",
+                        n = "{}_pointOnCurveInfo".format(JntName)
+                    )
                     cmds.connectAttr(self.Crv[1] + ".worldSpace[0]" , POCIF + ".inputCurve")
                     cmds.setAttr(POCIF + ".turnOnPercentage" , 1)
                     cmds.setAttr(POCIF + ".parameter" , Parameter)
 
                     if OldPOCIF:
-                        Distance = cmds.createNode("distanceBetween" , n = self._setNameingFormat(self.NamingItem, "_" + str(i+1).zfill(2), "_DTB", self.PrefixName))
+                        Distance = cmds.createNode(
+                            "distanceBetween",
+                            n = "{}_between".format(OldJntName)
+                        )
                         for Axis in "XYZ":
                             cmds.connectAttr(OldPOCIF + ".position{}" .format(Axis) , Distance + ".point1{}" .format(Axis) ,f =1)
                             cmds.connectAttr(POCIF + ".position{}" .format(Axis) , Distance + ".point2{}" .format(Axis) ,f =1)
                         DisTanceNodes.append(Distance)
                     OldPOCIF = POCIF
+                    OldJntName = JntName
                 
                 
                 
@@ -426,14 +455,15 @@ class IKspline:
 
 try:
     cmds.undoInfo(openChunk=True)
-    sel = cmds.ls(sl =1)
+    # Node Editor 등에서 선택된 utility node가 Jntlst에 섞이지 않도록 joint만 받습니다.
+    sel = cmds.ls(sl = True, type = "joint", long = True) or []
     
-    JntSpline = IKspline(sel , "rope")
-    JntSpline.setAxis("Z")
+    JntSpline = IKspline(sel)
+    JntSpline.setAxis("Y")
     JntSpline.createCrv()
-    JntSpline.setStretch("Stretch")
-    JntSpline.setVolume("Volume")
-    JntSpline.setFold("Fold")
+    JntSpline.setStretch("stretch",0,1)
+    JntSpline.setVolume("volume",0,1)
+    #JntSpline.setFold("Fold")
     JntSpline.setIKBuild()
 finally:        
     cmds.undoInfo(closeChunk=True)

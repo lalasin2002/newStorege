@@ -146,16 +146,19 @@ class SetFKIK():
 
 
 
+ax = "LF"
 
-cmds.select("L_Hip_FK_Jnt" , hierarchy=1)
+
+
+cmds.select("{}_hip_fk_JNT".format(ax) , hierarchy=1)
 FKs = cmds.ls(sl =1 , type = "joint")
 cmds.select(cl =1)
-cmds.select("L_Hip_IK_Jnt" , hierarchy=1)
+cmds.select("{}_hip_ik_JNT".format(ax) , hierarchy=1)
 Iks = cmds.ls(sl =1 , type = "joint")
 cmds.select(cl =1)
-cmds.select("L_Hip_FKIK_Jnt" , hierarchy=1)
+cmds.select("{}_hip_fkik_JNT".format(ax) , hierarchy=1)
 FKIks = cmds.ls(sl =1 , type = "joint")
-FKIK = SetFKIK("L_Leg_FKIK_Ctrl" , "FKIK_Blend")
+FKIK = SetFKIK("{}_hip_fkik_JNT".format(ax) , "fkikBlend")
 FKIK.Jnt_Array(FKs , Iks , FKIks)
-FKIK.Vis_Array("L_Hip_FK_Setting" , "L_Hip_IK_Setting")
+FKIK.Vis_Array("{}_hip_fk_space".format(ax) , "{}_hip_ik_space".format(ax))
 FKIK.Build()

@@ -1,0 +1,7 @@
+Exec_cleanUpPlugIn 설명
+
+2026.08.13 
+Author : BJH
+
+현씬에서 있어 unknownPlugIn 과 그에 연결된 노드를 모두 확인하고 print
+실제 사용하지 않은 unknownPlugIn를 제거하는 스크립트 입니다.

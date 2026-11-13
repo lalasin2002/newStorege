@@ -1049,7 +1049,7 @@ class DesignerUI(QtWidgets.QDialog):
                 cmds.group( [y for x ,y in pnNameTask ]  ,n = naming.uniqueName(grpGrpName))
 
             if constraintCheck:
-                for i,x in selects:
+                for i,x in enumerate( selects):
                     cmds.parentConstraint(folis[i] , x , mo =1 )
         
         finally:
@@ -1089,7 +1089,6 @@ class DesignerUI(QtWidgets.QDialog):
                 parameter = divValue * i
                 inserter.calculateVector(naming.uniqueName("insert_joint") , parameter)
                 inserter.createInsertJnt()
-                inserter.orientJnt()
             
             cmds.select(selects )
         finally:

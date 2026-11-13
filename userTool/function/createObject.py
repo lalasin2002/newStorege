@@ -95,10 +95,19 @@ class jointInserter():
 
         # cmds.ls(allPaths=True)와 listRelatives()의 반환 형식이 섞이면
         # 같은 조인트도 "parent|child"와 "child"라는 서로 다른 문자열이 된다.
-        # 삽입 후 hierarchy가 바뀌어도 이름을 계속 사용할 수 있도록 long path가
-        # 아닌 Maya의 shortest unique name으로 입력을 통일한다.
-        startJnt = cmds.ls(startJnt, shortNames=True)[0]
-        endJnt = cmds.ls(endJnt, shortNames=True)[0]
+        # shortNames 플래그는 DAG path를 줄이는 용도가 아니므로, 정확한 long path를
+        # 먼저 얻은 뒤 leaf name을 직접 추출한다.
+        startLongName = cmds.ls(startJnt, long=True)[0]
+        endLongName = cmds.ls(endJnt, long=True)[0]
+        startJnt = startLongName.rsplit("|", 1)[-1]
+        endJnt = endLongName.rsplit("|", 1)[-1]
+
+        # 이 클래스는 조인트를 reparent한 뒤에도 같은 이름으로 계속 접근하므로
+        # leaf name이 중복된 씬은 안전하게 처리할 수 없다.
+        if len(cmds.ls(startJnt, long=True) or []) != 1:
+            raise ValueError(u"{}와 같은 이름의 조인트가 씬에 여러 개 있습니다.".format(startJnt))
+        if len(cmds.ls(endJnt, long=True) or []) != 1:
+            raise ValueError(u"{}와 같은 이름의 조인트가 씬에 여러 개 있습니다.".format(endJnt))
         
 
         
@@ -258,8 +267,21 @@ class jointInserter():
 
         cmds.select(cl =1)
         self.insertJnt = cmds.joint(n = self.insertName)
-        cmds.xform(self.insertJnt , ws =1 , t = [self.insertVector.x , self.insertVector.y, self.insertVector.z])
-        cmds.parent(self.insertJnt , self.parentJnt)
+
+        # Absolute parenting makes Maya compensate jointOrient to preserve the
+        # new joint's world rotation. That compensation accumulates when an
+        # earlier inserted joint becomes the parent of the next inserted joint.
+        # Relative parenting first inherits the parent's axes with zero local
+        # rotation; moving afterward changes only the joint's position.
+        cmds.parent(self.insertJnt , self.parentJnt, relative=True)
+        cmds.xform(
+            self.insertJnt,
+            ws=True,
+            t=[self.insertVector.x, self.insertVector.y, self.insertVector.z]
+        )
+
+        # The inserted joint now has the same world orientation as the old
+        # parent, so the child keeps its world pose and existing jointOrient.
         cmds.parent(self.childJnt , self.insertJnt)
 
         return self.insertJnt
@@ -269,10 +291,8 @@ class jointInserter():
         if orient_or_item is None and self.parentJnt:
             orient_or_item = self.parentJnt
         if isinstance(orient_or_item , self.string_type) and cmds.objExists(orient_or_item):
-            if cmds.objectType(orient_or_item) == "joint":
-                getOrient = [cmds.getAttr(orient_or_item + ".jointOrient{}".format(ax)) for ax in "XYZ"]
-            else:
-                getOrient = cmds.xform(orient_or_item , ws =1 , q =1 , ro =1)
+            # jointOrient is local; use the source object's world orientation.
+            getOrient = cmds.xform(orient_or_item , ws =1 , q =1 , ro =1)
         if isinstance(orient_or_item , (list, tuple)) and len(orient_or_item) >2:
             if all( isinstance(x , (int , float)) for x in orient_or_item):
                 getOrient = orient_or_item

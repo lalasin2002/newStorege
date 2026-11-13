@@ -721,8 +721,8 @@ class Ikrig:
             NameList = [self._sanitizeNodeName(name) for name in NameList]
 
         if all(cmds.objExists(x) == True for x in [Start , End]):
-            StartLoc = "{}_LOC" .format(NameList[0])
-            EndLoc = "{}_LOC" .format(NameList[1])
+            StartLoc = "{}" .format(NameList[0])
+            EndLoc = "{}" .format(NameList[1])
             DT = "{}" .format(NameList[2])
             DictanceDic = self.Create_Distance(Start , End , [StartLoc , EndLoc , DT])
 
@@ -1345,6 +1345,29 @@ class Ikrig:
 
 
 
+# -*- coding: utf-8 -*-
+from __future__ import unicode_literals
+import maya.cmds as cmds
+from collections import OrderedDict
+
+
+selects = cmds.ls(sl =1)
+
+for x in selects:
+    replaceName = x
+    shps = cmds.listRelatives(x , s =1)
+    Jnt = cmds.createNode("joint")
+    grp = cmds.group(Jnt)
+
+    cmds.delete(cmds.parentConstraint(x , grp , mo =0))
+
+    cmds.parent(Jnt , w =1)
+
+    for shp in shps:
+        cmds.parent(shp , Jnt , r =1 , s =1)
+
+    cmds.rename(Jnt , replaceName )
+    
 
 
 
@@ -1383,30 +1406,32 @@ class Ikrig:
 
 
             
+del list
 
 
 
+selects = cmds.ls(sl =1)
+print (selects)
+ax = "RF"
+a = Ikrig(selects) 
+a.setIKHandle(Name = "{}_toeEnd_ik".format(ax) , RootJnt =  a.Jntlist[-2] ,TargetJnt= a.Jntlist[-1] )
+a.setIKHandle(Name = "{}_toe_ik".format(ax)  , RootJnt =  a.Jntlist[-3] ,TargetJnt= a.Jntlist[-2] )
+a.setIKHandle(Name = "{}_ankle_ik".format(ax) , RootJnt =  a.Jntlist[0] ,TargetJnt= a.Jntlist[2] )
+a.setScaleDefault("{}_hip_ScaleDefault".format(ax))
+a.setAxis("X")
 
-select = cmds.ls(sl =1)
-
-a = Ikrig(select) 
-a.setIKHandle(Name = "LB_toeEnd_ik" , RootJnt =  a.Jntlist[-2] ,TargetJnt= a.Jntlist[-1] )
-a.setIKHandle(Name = "LB_toe_ik" , RootJnt =  a.Jntlist[-3] ,TargetJnt= a.Jntlist[-2] )
-a.setIKHandle(Name = "LB_ankle_ik" , RootJnt =  a.Jntlist[0] ,TargetJnt= a.Jntlist[2] )
-a.setScaleDefault("LB_hip_ScaleDefault")
-a.setAxis("Y")
 pprint.pprint(a.Jntlist)
 
-Pos = a.getPoleVectorPosData(select[0],select[1] ,select[2])
+Pos = a.getPoleVectorPosData(selects[0],selects[1] ,selects[2])
 
-a.createPoleVector("LB_hipPoleVector_LOC" , Pos , a.CurrentIK , a.Jntlist[1])
+a.createPoleVector("{}_hipPoleVector_LOC".format(ax) , Pos , a.CurrentIK , a.Jntlist[1])
 a.addAttrStretch(a.Jntlist[0] , "stretch",0,1)
 a.addAttrVolume(a.Jntlist[0] , "volume",0,1)
 a.addAttrPoleVectorStretch(a.Jntlist[0] , "poleVectorStretch",0,1)
-a.setDistance( a.Jntlist[0] , a.Jntlist[2] , ["LB_hip_ik_LOC" , "LB_ankle_ik_LOC" , "LB_hip_ik_distance"])
+a.setDistance( a.Jntlist[0] , a.Jntlist[2] , ["{}_hip_ik_LOC".format(ax) , "{}_ankle_ik_LOC".format(ax) , "{}_hip_ik_distance".format(ax)])
 
-a.createStretchNode("LB_hip_ik_stretch" , a.Jntlist[:3], a.CurrentDistanceNode)
-a.createVolumeNode("LB_hip_ik_volume" , a.stretchNodeDic["stretchBC"] ,  "outputR"  )
+a.createStretchNode("{}_hip_ik_stretch".format(ax) , a.Jntlist[:3], a.CurrentDistanceNode)
+a.createVolumeNode("{}_hip_ik_volume".format(ax) , a.stretchNodeDic["stretchBC"] ,  "outputR"  )
 
 a.connectStrerchToJoint(a.Jntlist[1])
 a.connectStrerchToJoint(a.Jntlist[2])
@@ -1415,9 +1440,9 @@ a.setSlide(a.Jntlist[2] , a.Jntlist[0]  , "ankleSlide")
 a.connectVolumeToJoint(a.Jntlist[1])
 a.createPoleVectorStretchNode(a.Jntlist[1] )
 a.createPoleVectorStretchNode(a.Jntlist[2] )
-a.setDistance(a.Jntlist[0] , a.poleVectorDic["obj"] , ["LB_hipKnee_ik_LOC" , "LB_hipPoleVector_LOC" , "LB_hipKnee_ik_distance"])
+a.setDistance(a.Jntlist[0] , a.poleVectorDic["obj"] , ["{}_hipKneePV_LOC".format(ax) , "{}_KneePoleVector_LOC".format(ax) , "{}_hipKnee_ik_distance".format(ax)])
 PoleStartDT = a.CurrentDistanceNode
-a.setDistance(a.Jntlist[2] , a.poleVectorDic["obj"], ["LB_hipPoleVector_LOC", "LB_ankleKnee_ik_LOC" , "LB_ankleKnee_ik_distancee"])
+a.setDistance(a.Jntlist[2] , a.poleVectorDic["obj"], ["{}_KneePoleVector_LOC".format(ax), "{}_ankleKneePV_LOC".format(ax) , "{}_ankleKnee_ik_distance".format(ax)])
 PoleEndDT = a.CurrentDistanceNode
 a.connectPoleVectorStretchToNode(a.Jntlist[1] , PoleStartDT)
 a.connectPoleVectorStretchToNode(a.Jntlist[2] , PoleEndDT)

@@ -18,7 +18,7 @@ class CntBlsh():
         Blshlst = []
 
         #print ("_____________")
-        print (Blsh)
+        
         for x in Blsh:
 
             match = Com.match(x)
@@ -48,12 +48,14 @@ class CntBlsh():
             elif 'Ey' in SplitTarget:
                 Eylst.append(x)
 
+
+
         Dic[Mouth] = Molst
         Dic[Brow] = Brlst
         Dic[Eye] = Eylst
 
         pprint.pprint(Dic)
-
+        
         for x ,lstT in Dic.items():
             for y in lstT:
                 split_st = y.split('.')[-1].split("_")
@@ -79,7 +81,7 @@ class CntBlsh():
                     cmds.setAttr(y , 0)
                 except:
                     pass
-
+        
 
 
 

@@ -19,7 +19,7 @@ class SetDrivenKey:
             'driven_value': driven_value
         })
         
-    def setKey(self):
+    def setKey(self, defaultsetDrive = True):
         '''
         -셋드라이버 키 세팅
         '''
@@ -29,10 +29,11 @@ class SetDrivenKey:
             
         for rel in self.relationships:
             # Set 0
-            cmds.setDrivenKeyframe(rel['driven'], 
-                                 cd=rel['driver'], 
-                                 dv=0, 
-                                 v=0)
+            if defaultsetDrive:
+                cmds.setDrivenKeyframe(rel['driven'], 
+                                    cd=rel['driver'], 
+                                    dv=0, 
+                                    v=0)
             
             # Set valuqes
             cmds.setDrivenKeyframe(rel['driven'], 
@@ -44,8 +45,6 @@ class SetDrivenKey:
             anim_curve = cmds.listConnections(rel['driven'], type='animCurve')
             if anim_curve:
                 cmds.keyTangent(anim_curve, itt='linear', ott='linear')
-
-
 #예시
 '''
 SD = SetDrivenKeyManager()#클래스 정의

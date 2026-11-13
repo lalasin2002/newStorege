@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "migrated_from_user": true,
+  "last_selected": "베베핀",
+  "last_exclusions": "_backup, uselist.ods",
+  "presets": {
+    "베베핀": {
+      "base_dir": "D:/export 파일외부/베베핀",
+      "folder_template": "20260915_01/rig",
+      "exclusions": "_backup, uselist.ods"
+    }
+  }
+}

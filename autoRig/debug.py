@@ -12,9 +12,9 @@ if CURRENT_DIR not in sys.path:
     sys.path.insert(0, CURRENT_DIR)
     print("[debug] Added to sys.path: {}".format(CURRENT_DIR))
 '''
-import autoRig_config as config
-from tools import controlAttribute , controlObject , createObject ,grouping , match
-from rig_module import guideManager
+from autoRig import autoRig_config as config
+from autoRig.tools import controlAttribute, controlObject, createObject, grouping, match
+from autoRig.rig_module import guideManager
 
 #print(config.AUTO_RIG_ROOT)
 #print(config.TOOLS_PATH)

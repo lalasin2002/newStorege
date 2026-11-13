@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
+import pprint
+
 import maya.cmds as cmds
 import maya.mel as mel
 import maya.OpenMaya as om
 import  os,copy ,json , re
 
 
-from autoRig_config import AUTO_RIG_ROOT, GUIDE_RIGS_PATH
-from tools import controlAttribute , controlObject , naming , createObject , match , grouping
+from autoRig.autoRig_config import AUTO_RIG_ROOT, GUIDE_RIGS_PATH
+from autoRig.tools import controlAttribute, controlObject, naming, createObject, match, grouping
 
 
 
@@ -986,6 +988,11 @@ class create_base_rig_joint():
             "rig_jointRole"
         ]
         self.duplicate_dict= {"joints" : {} , 'modules' : {}}
+        self.roleCheck = {"fk" : ["primary"] ,
+                             "ik" : ["primary"] ,
+                             "fkik" : ["primary"],
+                             "detail" : ["primary","segment"]
+                }
 
         self.check_alp = re.compile(r"^[A-Z]$")
         self.rename_manager = None
@@ -1100,9 +1107,963 @@ class create_base_rig_joint():
 
     def leg_duplicate(self , rule_data  ):
         if self.main_data is None:
+            raise ValueError( u"leg_duplicate : main_data가 없습니다." )
+        if not isinstance(rule_data , list):
+            raise ValueError( u"leg_duplicate : rule_data는 리스트여야 합니다." )
+        if not all(isinstance(element , self.string_type) for element in rule_data):
+            raise ValueError( u"leg_duplicate : rule_data의 모든 요소는 문자열이어야 합니다." )
+
+        rig_module = "leg_type"
+        id_path_task = {}
+        builtPlan_dict = {}
+        '''
+
+        pprint.pprint(self.main_data["modules"][rig_module]) 의 결과
+        {'A': 
+            {'L': ['leg_type:A:L:hip:0',
+                'leg_type:A:L:hip:1',
+                'leg_type:A:L:hip:2',
+                'leg_type:A:L:hip:3',
+                'leg_type:A:L:knee:4',
+                'leg_type:A:L:knee:5',
+                'leg_type:A:L:knee:6',
+                'leg_type:A:L:knee:7',
+                'leg_type:A:L:ankle:8',
+                'leg_type:A:L:toe:9',
+                'leg_type:A:L:toeEnd:10'],
+            'R': ['leg_type:A:R:hip:0',
+                    'leg_type:A:R:hip:1',
+                    'leg_type:A:R:hip:2',
+                    'leg_type:A:R:hip:3',
+                    'leg_type:A:R:knee:4',
+                    'leg_type:A:R:knee:5',
+                    'leg_type:A:R:knee:6',
+                    'leg_type:A:R:knee:7',
+                    'leg_type:A:R:ankle:8',
+                    'leg_type:A:R:toe:9',
+                    'leg_type:A:R:toeEnd:10']}}
+        
+        
+        '''
+        for alpha_build, side_data in self.main_data["modules"][rig_module].items():
+
+            # alpha_build = A , B , ...
+            # side_data = {'L': ['leg_type:A:L:hip:0', ...]
 
 
+            for side, rig_ids in side_data.items():
+
+                # side = L, R , C , ...  = axis_key 
+                # rig_ids = ['leg_type:A:L:hip:0', ...]
+
+                path_id = "{}:{}".format(alpha_build, side)
+
+                id_path_task[path_id] = rig_ids
+
+                # id_path_task = { "A:L" : ['leg_type:A:L:hip:0', ...] , ...   }
+
+                # path_id를 키를 잡은 이유 : 방향별 분리화
+
+
+
+        
+        self.roleCheck = {"fk" : ["primary"] ,
+                     "ik" : ["primary"] ,
+                     "fkik" : ["primary"],
+                     "detail" : ["primary","segment"]
+        }
+        bend_plan = {}
+        #------------------no bend
+        
+        for rule_item in rule_data:
+            if not rule_item == "bend" and rule_item not in self.roleCheck:
+                raise ValueError(
+                    u"leg_duplicate : 지원하지 않는 rule입니다: {}".format(rule_item)
+                )
+
+
+            builtPlan_dict[rule_item] = {}
+
+
+            for path_id, full_path_ids in id_path_task.items():
+                if not rule_item == "bend":
+                    joint_plans = []
+
+                    builtPlan_dict[rule_item][path_id] = [joint_plans]
+                    re_index = 0
+                    old_part = None
+                    for rig_id in full_path_ids:
+
+                        joint_data = self.main_data["joints"][rig_id]
+                        tags = joint_data["tags"]
+
+                        joint = joint_data["node"]
+                        part_name = tags["rig_part"]
+                        role = tags["rig_jointRole"]
+                        side = tags["rig_side"]
+                        alpha = tags["rig_build"]
+
+                        if role not in self.roleCheck[rule_item]:
+                            continue
+
+                        if role == "primary":
+                            number = ""
+                            re_index = 0
+                        else:
+                            if old_part == part_name:
+                                re_index += 1
+                            else:
+                                re_index = 1
+                            number = re_index
+
+
+                        new_name = self.build_name(
+                                item_name=part_name,
+                                side=side,
+                                extra_side="",
+                                alp=alpha,
+                                num=number,
+                                rule=rule_item,
+                                obj_type="joint"
+                        )
+
+                        old_part = part_name
+                        joint_plans.append((joint, new_name))
+
+
+
+                else:
+                    # bend의 hip->knee와 knee->ankle을 각각
+                    # 별도 chain list로 만든다. knee source는 두 번 사용한다.
+                    bend_chains = []
+                    segment = []
+                    segment_part = None
+
+                    for rig_id in full_path_ids:
+                        joint_data = self.main_data["joints"][rig_id]
+                        tags = joint_data["tags"]
+                        joint = joint_data["node"]
+                        part_name = tags["rig_part"]
+                        role = tags["rig_jointRole"]
+                        side = tags["rig_side"]
+                        alpha = tags["rig_build"]
+
+                        if part_name in ("toe", "toeEnd"):
+                            continue
+
+                        source_joint_entry = (joint, side, alpha)
+
+                        # source_joint_entry = ( 해당 조인트 , 방향 , 알파벳)
+                        # if segment and segment_part in ("hip", "knee"):
+                        # 를 통해 주요 관절부위를 지점에 넣는 bend 구간에 넣을 조인트의 임시 기록
+
+                        # elif segment:
+                        #   segment.append(source_joint_entry)
+                        # 첫 순회시 예시상 segment = [(L_hip_Jnt , L , A)] 
+                        # 두번째 이후  순회시 예시상 segment = [(L_hipA_Jnt , L , A ) , (L_hipA1_Jnt , L , A ) ) , ... ] 
+                        # 두번째 부터 segment and segment_part in ("hip", "knee") 검사 시작
+                        # segment_part가 None 아니기에 
+                        # ("hip", "knee") 확인시 실질  (joint , self.build_name  ) for 작업시작
+                        
+
+
+                        if role == "primary":
+                            if segment and segment_part in ("hip", "knee"):
+                                segment.append(source_joint_entry)
+                                pairs = []
+
+                                for number, source_joint_data in enumerate(segment, 1):
+                                    # enumerate(segment, 1) => number를 1부터 시작
+                                    # source_joint_data(source_joint_entry) =  ( 해당 조인트 , 방향 , 알파벳)
+
+                                    source, source_side, source_alpha = source_joint_data
+
+                                    # source       = source_joint_data[0]
+                                    # source_side  = source_joint_data[1]
+                                    # source_alpha = source_joint_data[2]
+                                    # 와 같음
+
+                                    new_name = self.build_name(
+                                            item_name=segment_part,
+                                            side=source_side,
+                                            extra_side="",
+                                            alp=source_alpha,
+                                            num=number,
+                                            rule=rule_item,
+                                            obj_type="joint"
+                                        )
+
+                                    pairs.append((source, new_name))
+                                bend_chains.append(pairs)
+
+                            segment = [source_joint_entry]
+                            segment_part = part_name
+                        elif segment:
+                            segment.append(source_joint_entry)
+
+                        builtPlan_dict[rule_item][path_id] = bend_chains
+
+        
+        pprint.pprint(builtPlan_dict)
+        '''
+         'ik': {'A:L': [[('L_hip_Jnt', 'L_hipA_Ik_Jnt'),
+                 ('L_knee_Jnt', 'L_kneeA_Ik_Jnt'),
+                 ('L_ankle_Jnt', 'L_ankleA_Ik_Jnt'),
+                 ('L_toe_Jnt', 'L_toeA_Ik_Jnt'),
+                 ('L_toeEnd_Jnt', 'L_toeEndA_Ik_Jnt')]],
+
+
+                'A:R': [[('R_hip_Jnt', 'R_hipA_Ik_Jnt'),
+                        ('R_knee_Jnt', 'R_kneeA_Ik_Jnt'),
+                        ('R_ankle_Jnt', 'R_ankleA_Ik_Jnt'),
+                        ('R_toe_Jnt', 'R_toeA_Ik_Jnt'),
+        '''
     
+        
+
+        for rule_item, path_plans in builtPlan_dict.items():
+            for path_id, chains in path_plans.items():
+                build, side = path_id.split(":")
+
+                for chain_index, pairs in enumerate(chains):
+                    if not pairs:
+                        continue
+
+                    duplicated = self.create_joint_module(pairs, rule_item)
+
+                    # 수정 6: 첫 복제 조인트가 원본 Guide의 부모 아래
+                    # 남아 있으면 독립적인 Base chain 루트로 분리한다.
+                    root_parent = cmds.listRelatives(duplicated[0], parent=True)
+                    if root_parent:
+                        duplicated[0] = cmds.parent(
+                            duplicated[0], world=True
+                        )[0]
+
+                    for joint_index, joint in enumerate(duplicated):
+                        source_id = cmds.getAttr(joint + ".rig_id")
+
+                        # 수정 7: bend에서는 knee 원본을 두 구간에서 사용한다.
+                        # source_id + ":bend"만 사용하면 rig_id가 중복된다.
+                        if rule_item == "bend":
+                            rig_id = "{}:{}:{}:{}".format(
+                                source_id,
+                                rule_item,
+                                chain_index,
+                                joint_index
+                            )
+                        else:
+                            rig_id = "{}:{}".format(source_id, rule_item)
+
+                        edit_attr_data = {
+                            "rig_id": rig_id,
+                            "rig_system": rule_item
+                        }
+                        add_attr_data = {
+                            "source_id": source_id
+                        }
+
+                        joint_data = self._set_joint_data(
+                            joint,
+                            None,
+                            edit_attr_data,
+                            add_attr_data
+                        )
+
+                        # 수정 8: 기존 alp_data는 dict_keys 객체였다.
+                        # 현재 path에서 꺼낸 실제 build/side를 사용한다.
+                        module_path = "{}:{}:{}:{}".format(
+                            rig_module,
+                            build,
+                            side,
+                            rule_item
+                        )
+
+                        self.duplicate_dict["joints"].update(joint_data)
+                        self._set_module_data(
+                            rig_id,
+                            module_path,
+                            self.duplicate_dict
+                        )
+
+        
+        
+    
+    def primary_dulicate_joint(self, rule_data, rig_module ,bend_exceptions=None , startelementIndex = 0):
+        '''
+        지정한 rig module의 joint를 rule에 맞게 복제한다.
+
+        기존 leg_duplicate의 작업 순서를 그대로 사용하되,
+        leg_type과 bend 제외 부위를 인자로 받아 다른 module에서도
+        같은 복제 로직을 사용할 수 있도록 만든 범용 메서드다.
+
+        Args:
+            rule_data (list):
+                생성할 rig rule 목록.
+                예: ["fk", "ik", "fkik", "detail", "bend"]
+
+            rig_module (str):
+                self.main_data["modules"]에서 사용할 module key.
+                예: "leg_type", "arm_type"
+
+            bend_exceptions (list, tuple, set, None):
+                bend chain을 만들 때 제외할 rig_part 목록.
+                예: ("toe", "toeEnd")
+
+                None 또는 빈 collection이면 제외하는 part가 없다.
+
+        Bend 처리 기준:
+            특정 part 이름("hip", "knee")을 검사하지 않는다.
+            이전 primary부터 다음 primary까지를 하나의 bend chain으로
+            판단한다. 따라서 leg, arm 등 part 이름이 다른 module에도
+            같은 규칙을 적용할 수 있다.
+
+        주의:
+            기존 leg_duplicate는 수정하거나 호출하지 않는다.
+            이 메서드는 별도로 호출해야 실행된다.
+        '''
+
+        # ------------------------------------------------------------------
+        # 여기 추가 1: 새 인자 및 main_data 검증
+        # ------------------------------------------------------------------
+        if self.main_data is None:
+            raise ValueError(
+                u"primary_dulicate_joint : main_data가 없습니다."
+            )
+
+        if not isinstance(rule_data, list):
+            raise ValueError(
+                u"primary_dulicate_joint : rule_data는 리스트여야 합니다."
+            )
+
+        if not all(
+            isinstance(rule_item, self.string_type)
+            for rule_item in rule_data
+        ):
+            raise ValueError(
+                u"primary_dulicate_joint : "
+                u"rule_data의 모든 요소는 문자열이어야 합니다."
+            )
+
+        if not isinstance(rig_module, self.string_type):
+            raise ValueError(
+                u"primary_dulicate_joint : rig_module은 문자열이어야 합니다."
+            )
+
+        if "modules" not in self.main_data:
+            raise ValueError(
+                u"primary_dulicate_joint : "
+                u"main_data에 modules 데이터가 없습니다."
+            )
+
+        if rig_module not in self.main_data["modules"]:
+            raise ValueError(
+                u"primary_dulicate_joint : "
+                u"{} module이 main_data에 없습니다.".format(rig_module)
+            )
+
+        # bend_exceptions를 전달하지 않으면 어떤 part도 제외하지 않는다.
+        if bend_exceptions is None:
+            bend_exceptions = set()
+        else:
+            if not isinstance(bend_exceptions, (list, tuple, set)):
+                raise ValueError(
+                    u"primary_dulicate_joint : "
+                    u"bend_exceptions는 list, tuple, set 중 하나여야 합니다."
+                )
+
+            if not all(
+                isinstance(part_name, self.string_type)
+                for part_name in bend_exceptions
+            ):
+                raise ValueError(
+                    u"primary_dulicate_joint : "
+                    u"bend_exceptions의 모든 요소는 문자열이어야 합니다."
+                )
+
+            # 같은 예외가 여러 번 전달되어도 한 번만 검사할 수 있도록
+            # set으로 변환한다.
+            bend_exceptions = set(bend_exceptions)
+
+        id_path_task = {}
+        builtPlan_dict = {}
+
+        # ------------------------------------------------------------------
+        # 여기 추가 2: build/side 단위로 module 경로를 나눈다.
+        #
+        # self.main_data["modules"][rig_module] 예:
+        # {
+        #     "A": {
+        #         "L": ["leg_type:A:L:hip:0", ...],
+        #         "R": ["leg_type:A:R:hip:0", ...]
+        #     }
+        # }
+        #
+        # 변환 결과:
+        # {
+        #     "A:L": ["leg_type:A:L:hip:0", ...],
+        #     "A:R": ["leg_type:A:R:hip:0", ...]
+        # }
+        # ------------------------------------------------------------------
+        module_data = self.main_data["modules"][rig_module]
+
+        for alpha_build, side_data in module_data.items():
+            for side, rig_ids in side_data.items():
+                path_id = "{}:{}".format(alpha_build, side)
+                id_path_task[path_id] = rig_ids[startelementIndex:]
+
+        # ------------------------------------------------------------------
+        # 여기 추가 3: rule별 복제 계획을 만든다.
+        #
+        # 최종적으로 create_joint_module에 전달할 자료형은 다음과 같다.
+        # [(원본 joint 이름, 새 joint 이름), ...]
+        #
+        # bend만 여러 개의 독립 chain을 만들 수 있으므로:
+        # [
+        #     [(hip 원본, hip bend 이름), ..., (knee 원본, hip bend 이름)],
+        #     [(knee 원본, knee bend 이름), ..., (ankle 원본, knee bend 이름)]
+        # ]
+        # 형태가 된다.
+        # ------------------------------------------------------------------
+        for rule_item in rule_data:
+            if rule_item != "bend" and rule_item not in self.roleCheck:
+                raise ValueError(
+                    u"primary_dulicate_joint : "
+                    u"지원하지 않는 rule입니다: {}".format(rule_item)
+                )
+
+            builtPlan_dict[rule_item] = {}
+
+            for path_id, full_path_ids in id_path_task.items():
+                if rule_item != "bend":
+                    # ------------------------------------------------------
+                    # FK / IK / FKIK / detail 처리
+                    # ------------------------------------------------------
+                    joint_plans = []
+                    re_index = 0
+                    old_part = None
+
+                    for rig_id in full_path_ids:
+                        joint_data = self.main_data["joints"][rig_id]
+                        tags = joint_data["tags"]
+
+                        joint = joint_data["node"]
+                        part_name = tags["rig_part"]
+                        role = tags["rig_jointRole"]
+                        side = tags["rig_side"]
+                        alpha = tags["rig_build"]
+
+                        # 각 rule이 필요로 하는 role만 복제 계획에 넣는다.
+                        # fk/ik/fkik는 primary만 사용하고,
+                        # detail은 primary와 segment를 모두 사용한다.
+                        if role not in self.roleCheck[rule_item]:
+                            continue
+
+                        if role == "primary":
+                            # primary joint에는 숫자를 붙이지 않는다.
+                            number = ""
+                            re_index = 0
+                        else:
+                            # 같은 part의 segment joint에는 1부터 순서대로
+                            # 숫자를 붙인다.
+                            if old_part == part_name:
+                                re_index += 1
+                            else:
+                                re_index = 1
+
+                            number = re_index
+
+                        new_name = self.build_name(
+                            item_name=part_name,
+                            side=side,
+                            extra_side="",
+                            alp=alpha,
+                            num=number,
+                            rule=rule_item,
+                            obj_type="joint"
+                        )
+
+                        old_part = part_name
+                        joint_plans.append((joint, new_name))
+
+                    # 일반 rule은 path마다 chain 하나만 생성한다.
+                    builtPlan_dict[rule_item][path_id] = [joint_plans]
+
+                else:
+                    # ------------------------------------------------------
+                    # Bend 처리
+                    # ------------------------------------------------------
+                    bend_chains = []
+
+                    # segment에는 현재 primary부터 다음 primary를 만나기
+                    # 전까지의 source joint 정보를 임시 저장한다.
+                    # 각 요소: (원본 joint, side, build alphabet)
+                    segment = []
+
+                    # segment_part는 현재 bend 구간을 시작한 primary의
+                    # rig_part다. 이 값이 bend joint 이름의 item_name이 된다.
+                    segment_part = None
+
+                    for rig_id in full_path_ids:
+                        joint_data = self.main_data["joints"][rig_id]
+                        tags = joint_data["tags"]
+
+                        joint = joint_data["node"]
+                        part_name = tags["rig_part"]
+                        role = tags["rig_jointRole"]
+                        side = tags["rig_side"]
+                        alpha = tags["rig_build"]
+
+                        # 여기 변경: 기존의 아래 하드코딩을 인자로 대체한다.
+                        # if part_name in ("toe", "toeEnd"):
+                        if part_name in bend_exceptions:
+                            continue
+
+                        source_joint_entry = (joint, side, alpha)
+
+                        if role == "primary":
+                            # 여기 변경: 기존 조건
+                            # if segment and segment_part in ("hip", "knee"):
+                            # 에서 part 이름 검사를 제거했다.
+                            #
+                            # segment가 존재한다는 것은 이전 primary가 이미
+                            # 존재한다는 뜻이다. 따라서 현재 primary를 끝점으로
+                            # 추가하면 "이전 primary -> 현재 primary" 구간이
+                            # 완성된다.
+                            if segment:
+                                segment.append(source_joint_entry)
+                                pairs = []
+
+                                for number, source_joint_data in enumerate(
+                                        segment,
+                                        1
+                                    ):
+                                    source = source_joint_data[0]
+                                    source_side = source_joint_data[1]
+                                    source_alpha = source_joint_data[2]
+
+                                    # 구간의 모든 joint는 시작 primary의
+                                    # part 이름을 공유한다.
+                                    # 예: hip -> knee 구간은 hipA1_Bend부터
+                                    # hipA5_Bend까지 생성한다.
+                                    new_name = self.build_name(
+                                        item_name=segment_part,
+                                        side=source_side,
+                                        extra_side="",
+                                        alp=source_alpha,
+                                        num=number,
+                                        rule=rule_item,
+                                        obj_type="joint"
+                                    )
+
+                                    pairs.append((source, new_name))
+
+                                bend_chains.append(pairs)
+
+                            # 현재 primary는 방금 완성한 구간의 끝점인 동시에
+                            # 다음 bend 구간의 시작점이 된다.
+                            # 예: knee는 hip bend의 끝점이며 knee bend의 시작점.
+                            segment = [source_joint_entry]
+                            segment_part = part_name
+
+                        elif segment:
+                            # primary 이후에 등장하는 segment role joint를
+                            # 현재 bend 구간에 순서대로 누적한다.
+                            segment.append(source_joint_entry)
+
+                    # 마지막 primary 뒤에 다음 primary가 없으면 미완성 구간은
+                    # bend_chains에 넣지 않는다. leg에서 ankle 이후 toe/toeEnd를
+                    # 제외했을 때 ankle 단독 chain이 생기지 않는 이유다.
+                    builtPlan_dict[rule_item][path_id] = bend_chains
+
+        # 개발 중 복제 계획을 확인할 수 있도록 기존 메서드와 같은 출력을
+        # 유지한다.
+        pprint.pprint(builtPlan_dict)
+
+        # ------------------------------------------------------------------
+        # 여기 추가 4: 위에서 만든 계획을 실제 Maya joint로 복제한다.
+        # ------------------------------------------------------------------
+        for rule_item, path_plans in builtPlan_dict.items():
+            for path_id, chains in path_plans.items():
+                build, side = path_id.split(":")
+
+                for chain_index, pairs in enumerate(chains):
+                    if not pairs:
+                        continue
+
+                    duplicated = self.create_joint_module(pairs, rule_item)
+
+                    # 복제 chain의 첫 joint가 Guide parent 아래에 남아 있으면
+                    # 독립된 Base chain이 되도록 world로 분리한다.
+                    root_parent = cmds.listRelatives(
+                        duplicated[0],
+                        parent=True
+                    )
+
+                    if root_parent:
+                        duplicated[0] = cmds.parent(
+                            duplicated[0],
+                            world=True
+                        )[0]
+
+                    for joint_index, joint in enumerate(duplicated):
+                        source_id = cmds.getAttr(joint + ".rig_id")
+
+                        # bend에서는 경계 primary가 두 chain에서 중복된다.
+                        # 예: knee는 hip bend의 끝이며 knee bend의 시작이다.
+                        # chain/joint index를 넣어 rig_id 충돌을 방지한다.
+                        if rule_item == "bend":
+                            rig_id = "{}:{}:{}:{}".format(
+                                source_id,
+                                rule_item,
+                                chain_index,
+                                joint_index
+                            )
+                        else:
+                            rig_id = "{}:{}".format(source_id, rule_item)
+
+                        edit_attr_data = {
+                            "rig_id": rig_id,
+                            "rig_system": rule_item
+                        }
+                        add_attr_data = {
+                            "source_id": source_id
+                        }
+
+                        joint_data = self._set_joint_data(
+                            joint,
+                            None,
+                            edit_attr_data,
+                            add_attr_data
+                        )
+
+                        # 전달받은 rig_module을 사용하므로 leg_type뿐 아니라
+                        # arm_type 등 다른 module 경로에도 저장할 수 있다.
+                        module_path = "{}:{}:{}:{}".format(
+                            rig_module,
+                            build,
+                            side,
+                            rule_item
+                        )
+
+                        self.duplicate_dict["joints"].update(joint_data)
+                        self._set_module_data(
+                            rig_id,
+                            module_path,
+                            self.duplicate_dict
+                        )
+
+
+    def quadruped_dulicate_joint(self, rule_data, rig_module,
+                                  bend_sections=None,
+                                  startelementIndex=0):
+        '''
+        4족 Guide Joint module을 rule에 맞게 복제한다.
+
+        일반 rule은 기존 primary_dulicate_joint()를 사용하고, Bend만
+        (시작 primary part, 끝 primary part)로 지정한 구간을 생성한다.
+
+        Quad arm 호출 예:
+            bend_sections = [
+                ("shoulder", "elbow"),
+                ("elbow", "wrist")
+            ]
+            startelementIndex = 1
+
+        Quad leg 호출 예:
+            bend_sections = [
+                ("hip", "knee"),
+                ("knee", "ankle"),
+                ("ankle", "toeRoot")
+            ]
+            startelementIndex = 0
+
+        rig_type 판정은 autoRig 호출부에서 처리한다.
+        '''
+
+        # ------------------------------------------------------------------
+        # 여기 추가 1:
+        # Joint를 만들기 전에 인자와 Bend 구간 형식을 모두 검증한다.
+        # 기존 primary_dulicate_joint()는 수정하지 않는다.
+        # ------------------------------------------------------------------
+        if self.main_data is None:
+            raise ValueError(
+                u"quadruped_dulicate_joint : main_data가 없습니다."
+            )
+        if not isinstance(rule_data, list):
+            raise ValueError(
+                u"quadruped_dulicate_joint : rule_data는 리스트여야 합니다."
+            )
+        if not all(
+            isinstance(rule_item, self.string_type)
+            for rule_item in rule_data
+        ):
+            raise ValueError(
+                u"quadruped_dulicate_joint : "
+                u"rule_data의 모든 요소는 문자열이어야 합니다."
+            )
+
+        for rule_item in rule_data:
+            if rule_item != "bend" and rule_item not in self.roleCheck:
+                raise ValueError(
+                    u"quadruped_dulicate_joint : "
+                    u"지원하지 않는 rule입니다: {}".format(rule_item)
+                )
+
+        if not isinstance(rig_module, self.string_type):
+            raise ValueError(
+                u"quadruped_dulicate_joint : rig_module은 문자열이어야 합니다."
+            )
+        if (
+            "modules" not in self.main_data
+            or rig_module not in self.main_data["modules"]
+        ):
+            raise ValueError(
+                u"quadruped_dulicate_joint : "
+                u"{} module이 main_data에 없습니다.".format(rig_module)
+            )
+
+        # Python 2.7의 long과 Python 3의 int를 모두 허용한다.
+        try:
+            integer_types = (int, long)
+        except NameError:
+            integer_types = (int,)
+
+        if (
+            not isinstance(startelementIndex, integer_types)
+            or isinstance(startelementIndex, bool)
+            or startelementIndex < 0
+        ):
+            raise ValueError(
+                u"quadruped_dulicate_joint : "
+                u"startelementIndex는 0 이상의 정수여야 합니다."
+            )
+
+        if bend_sections is None:
+            bend_sections = []
+        if not isinstance(bend_sections, (list, tuple)):
+            raise ValueError(
+                u"quadruped_dulicate_joint : "
+                u"bend_sections는 list 또는 tuple이어야 합니다."
+            )
+
+        normalized_bend_sections = []
+        for section in bend_sections:
+            if not isinstance(section, (list, tuple)) or len(section) != 2:
+                raise ValueError(
+                    u"quadruped_dulicate_joint : Bend 구간은 "
+                    u"(start_part, end_part) 형식이어야 합니다: {}".format(
+                        section
+                    )
+                )
+
+            start_part, end_part = section
+            if not all(
+                isinstance(part_name, self.string_type) and part_name
+                for part_name in (start_part, end_part)
+            ):
+                raise ValueError(
+                    u"quadruped_dulicate_joint : "
+                    u"Bend part는 빈 문자열이 아니어야 합니다: {}".format(
+                        section
+                    )
+                )
+            if start_part == end_part:
+                raise ValueError(
+                    u"quadruped_dulicate_joint : "
+                    u"Bend 시작과 끝은 달라야 합니다: {}".format(section)
+                )
+
+            section_key = (start_part, end_part)
+            if section_key in normalized_bend_sections:
+                raise ValueError(
+                    u"quadruped_dulicate_joint : "
+                    u"Bend 구간이 중복되었습니다: {}".format(section_key)
+                )
+            normalized_bend_sections.append(section_key)
+
+        bend_section_set = set(normalized_bend_sections)
+        if "bend" in rule_data and not bend_section_set:
+            raise ValueError(
+                u"quadruped_dulicate_joint : bend rule에는 "
+                u"bend_sections가 필요합니다."
+            )
+
+        # ------------------------------------------------------------------
+        # 여기 추가 2:
+        # 기존 메서드와 동일하게 build/side별 목록에 index를 먼저 적용한다.
+        # Arm의 1은 첫 요소만 제거하며 모든 rule에 동일하게 적용된다.
+        # ------------------------------------------------------------------
+        id_path_task = {}
+        module_data = self.main_data["modules"][rig_module]
+
+        for alpha_build, side_data in module_data.items():
+            for side, rig_ids in side_data.items():
+                path_id = "{}:{}".format(alpha_build, side)
+                selected_rig_ids = rig_ids[startelementIndex:]
+                if not selected_rig_ids:
+                    raise ValueError(
+                        u"quadruped_dulicate_joint : "
+                        u"{} 경로에 처리할 joint가 없습니다. index={}".format(
+                            path_id,
+                            startelementIndex
+                        )
+                    )
+                id_path_task[path_id] = selected_rig_ids
+
+        # ------------------------------------------------------------------
+        # 여기 추가 3:
+        # 인접한 primary의 (시작 part, 끝 part)가 요청 구간과 일치할 때만
+        # Bend chain으로 저장한다.
+        # ------------------------------------------------------------------
+        bend_path_plans = {}
+
+        if "bend" in rule_data:
+            for path_id, full_path_ids in id_path_task.items():
+                bend_chains = []
+                found_sections = set()
+                current_segment = []
+                segment_start_part = None
+
+                for rig_id in full_path_ids:
+                    joint_data = self.main_data["joints"][rig_id]
+                    tags = joint_data["tags"]
+                    joint = joint_data["node"]
+                    part_name = tags["rig_part"]
+                    role = tags["rig_jointRole"]
+                    side = tags["rig_side"]
+                    alpha = tags["rig_build"]
+                    source_joint_entry = (joint, side, alpha)
+
+                    if role == "primary":
+                        if current_segment:
+                            current_segment.append(source_joint_entry)
+                            section_key = (segment_start_part, part_name)
+
+                            if section_key in bend_section_set:
+                                pairs = []
+                                for number, source_data in enumerate(
+                                        current_segment,
+                                        1
+                                    ):
+                                    source = source_data[0]
+                                    source_side = source_data[1]
+                                    source_alpha = source_data[2]
+
+                                    # 모든 이름은 이 구간의 시작 part를 쓴다.
+                                    new_name = self.build_name(
+                                        item_name=segment_start_part,
+                                        side=source_side,
+                                        extra_side="",
+                                        alp=source_alpha,
+                                        num=number,
+                                        rule="bend",
+                                        obj_type="joint"
+                                    )
+                                    pairs.append((source, new_name))
+
+                                bend_chains.append(pairs)
+                                found_sections.add(section_key)
+
+                        # 현재 primary는 다음 인접 구간의 시작점이다.
+                        current_segment = [source_joint_entry]
+                        segment_start_part = part_name
+
+                    elif current_segment:
+                        # index 이후 첫 primary보다 앞에 남은 segment는 무시된다.
+                        current_segment.append(source_joint_entry)
+
+                missing_sections = bend_section_set - found_sections
+                if missing_sections:
+                    raise ValueError(
+                        u"quadruped_dulicate_joint : "
+                        u"{}에서 Bend 구간을 찾지 못했습니다: {}".format(
+                            path_id,
+                            sorted(missing_sections)
+                        )
+                    )
+                bend_path_plans[path_id] = bend_chains
+
+        # ------------------------------------------------------------------
+        # 여기 추가 4:
+        # Bend 이외의 rule은 기존 메서드가 그대로 처리하게 한다.
+        # ------------------------------------------------------------------
+        primary_rules = [
+            rule_item for rule_item in rule_data
+            if rule_item != "bend"
+        ]
+        if primary_rules:
+            self.primary_dulicate_joint(
+                primary_rules,
+                rig_module,
+                None,
+                startelementIndex
+            )
+
+        if "bend" not in rule_data:
+            return
+
+        pprint.pprint({"bend": bend_path_plans})
+
+        # ------------------------------------------------------------------
+        # 여기 추가 5:
+        # Bend 계획을 복제하고 기존과 같은 rig_id/module_path로 저장한다.
+        # ------------------------------------------------------------------
+        for path_id, chains in bend_path_plans.items():
+            build, side = path_id.split(":")
+
+            for chain_index, pairs in enumerate(chains):
+                if not pairs:
+                    continue
+
+                duplicated = self.create_joint_module(pairs, "bend")
+
+                root_parent = cmds.listRelatives(
+                    duplicated[0],
+                    parent=True
+                )
+                if root_parent:
+                    duplicated[0] = cmds.parent(
+                        duplicated[0],
+                        world=True
+                    )[0]
+
+                for joint_index, joint in enumerate(duplicated):
+                    source_id = cmds.getAttr(joint + ".rig_id")
+
+                    # 경계 primary가 두 chain에 포함될 수 있으므로 index를 붙인다.
+                    rig_id = "{}:bend:{}:{}".format(
+                        source_id,
+                        chain_index,
+                        joint_index
+                    )
+                    edit_attr_data = {
+                        "rig_id": rig_id,
+                        "rig_system": "bend"
+                    }
+                    add_attr_data = {
+                        "source_id": source_id
+                    }
+
+                    joint_data = self._set_joint_data(
+                        joint,
+                        None,
+                        edit_attr_data,
+                        add_attr_data
+                    )
+                    module_path = "{}:{}:{}:bend".format(
+                        rig_module,
+                        build,
+                        side
+                    )
+
+                    self.duplicate_dict["joints"].update(joint_data)
+                    self._set_module_data(
+                        rig_id,
+                        module_path,
+                        self.duplicate_dict
+                    )
+
+
     def root_dulicate(self , rule_data  ):
         if self.main_data is None:
             raise ValueError( u"root_dulicate : main_data가 없습니다." )
@@ -1118,9 +2079,10 @@ class create_base_rig_joint():
         axis = ("center" , "C")
         
         builtPlan_dict = {}
+        
         root_joint_ids = self.organize_joint_data(self.main_data , rig_module , alp_data , axis[1])
         for rule_item in rule_data:
-            dicts = {}
+            joints = []
             for rig_id in root_joint_ids:
                 data_path = self.main_data["joints"][rig_id]
                 part_name = data_path["tags"]["rig_part"]
@@ -1142,8 +2104,8 @@ class create_base_rig_joint():
                     rule = rule_item ,
                     obj_type = "joint"
                     )
-                dicts[joint_name] = JntName
-            builtPlan_dict[rule_item] = dicts
+                joints.append((joint_name, JntName))
+            builtPlan_dict[rule_item] = joints
 
 
         
@@ -1176,7 +2138,1202 @@ class create_base_rig_joint():
                 module_data = self._set_module_data(rig_id , path_id , self.duplicate_dict )
                 
 
+    def neck_duplicate(self, rule_data):
+        '''
+        neck_type의 전체 Joint를 rule별 chain으로 복제한다.
 
+        Neck의 중간 Joint는 rig_jointRole이 segment다. 일반
+        primary_dulicate_joint()는 FK/IK에서 primary만 사용하므로 중간
+        Neck Joint가 빠진다. 이 메서드는 Neck에 한해서 primary와 segment를
+        모두 포함한다.
+
+        Args:
+            rule_data (list): 생성할 rule 목록. 예: ["fk", "ik", "detail"]
+
+        주의:
+            self.roleCheck는 변경하지 않는다. 따라서 arm_type과 leg_type의
+            FK/IK 복제 규칙에는 영향을 주지 않는다.
+        '''
+
+        # ------------------------------------------------------------------
+        # 여기 추가 1:
+        # Neck 전용 입력을 실제 복제 전에 검증한다.
+        # bend는 여러 독립 구간을 만드는 rule이므로 이 선형 Neck chain에서는
+        # 받지 않는다.
+        # ------------------------------------------------------------------
+        if self.main_data is None:
+            raise ValueError(u"neck_duplicate : main_data가 없습니다.")
+
+        if not isinstance(rule_data, list):
+            raise ValueError(u"neck_duplicate : rule_data는 리스트여야 합니다.")
+
+        if not all(
+            isinstance(rule_item, self.string_type)
+            for rule_item in rule_data
+        ):
+            raise ValueError(
+                u"neck_duplicate : rule_data의 모든 요소는 문자열이어야 합니다."
+            )
+
+        supported_rules = ("fk", "ik", "fkik", "detail")
+        invalid_rules = [
+            rule_item
+            for rule_item in rule_data
+            if rule_item not in supported_rules
+        ]
+        if invalid_rules:
+            raise ValueError(
+                u"neck_duplicate : 지원하지 않는 rule입니다: {}".format(
+                    invalid_rules
+                )
+            )
+
+        rig_module = "neck_type"
+        if (
+            "modules" not in self.main_data
+            or rig_module not in self.main_data["modules"]
+        ):
+            raise ValueError(
+                u"neck_duplicate : main_data에 neck_type module이 없습니다."
+            )
+
+        # ------------------------------------------------------------------
+        # 여기 추가 2:
+        # rule/build/side별 복제 계획을 만든다.
+        # primary와 segment를 구분해서 제외하지 않고 모두 pairs에 넣는다.
+        # ------------------------------------------------------------------
+        builtPlan_dict = {}
+        module_data = self.main_data["modules"][rig_module]
+
+        for rule_item in rule_data:
+            builtPlan_dict[rule_item] = {}
+
+            for alpha_build, side_data in module_data.items():
+                for side, rig_ids in side_data.items():
+                    path_id = "{}:{}".format(alpha_build, side)
+                    joint_plans = []
+                    segment_index = 0
+                    old_part = None
+
+                    for rig_id in rig_ids:
+                        joint_data = self.main_data["joints"][rig_id]
+                        tags = joint_data["tags"]
+
+                        joint = joint_data["node"]
+                        part_name = tags["rig_part"]
+                        role = tags["rig_jointRole"]
+                        source_side = tags["rig_side"]
+                        source_alpha = tags["rig_build"]
+
+                        if role not in ("primary", "segment"):
+                            raise ValueError(
+                                u"neck_duplicate : 지원하지 않는 joint role입니다: "
+                                u"rig_id={}, role={}".format(rig_id, role)
+                            )
+
+                        if role == "primary":
+                            # neckRoot와 neckEnd에는 숫자를 붙이지 않는다.
+                            number = ""
+                            segment_index = 0
+                        else:
+                            # 중간 neck segment는 기존 Detail 이름 규칙과
+                            # 동일하게 1부터 순서대로 번호를 붙인다.
+                            if old_part == part_name:
+                                segment_index += 1
+                            else:
+                                segment_index = 1
+                            number = segment_index
+
+                        new_name = self.build_name(
+                            item_name=part_name,
+                            side=source_side,
+                            extra_side="",
+                            alp=source_alpha,
+                            num=number,
+                            rule=rule_item,
+                            obj_type="joint"
+                        )
+
+                        old_part = part_name
+                        joint_plans.append((joint, new_name))
+
+                    if not joint_plans:
+                        raise ValueError(
+                            u"neck_duplicate : {} 경로에 Joint가 없습니다.".format(
+                                path_id
+                            )
+                        )
+
+                    builtPlan_dict[rule_item][path_id] = joint_plans
+
+        pprint.pprint(builtPlan_dict)
+
+        # ------------------------------------------------------------------
+        # 여기 추가 3:
+        # 완성된 Neck chain을 생성하고 첫 Joint를 world로 분리한다.
+        # ------------------------------------------------------------------
+        for rule_item in rule_data:
+            path_plans = builtPlan_dict[rule_item]
+
+            for path_id, pairs in path_plans.items():
+                build, side = path_id.split(":")
+                duplicated = self.create_joint_module(pairs, rule_item)
+
+                root_parent = cmds.listRelatives(
+                    duplicated[0],
+                    parent=True
+                )
+                if root_parent:
+                    duplicated[0] = cmds.parent(
+                        duplicated[0],
+                        world=True
+                    )[0]
+
+                # ----------------------------------------------------------
+                # 여기 추가 4:
+                # 기존 duplicate 데이터와 같은 rig_id/module_path 구조로
+                # Neck Joint를 등록한다.
+                # ----------------------------------------------------------
+                for joint in duplicated:
+                    source_id = cmds.getAttr(joint + ".rig_id")
+                    rig_id = "{}:{}".format(source_id, rule_item)
+
+                    edit_attr_data = {
+                        "rig_id": rig_id,
+                        "rig_system": rule_item
+                    }
+                    add_attr_data = {
+                        "source_id": source_id
+                    }
+
+                    joint_data = self._set_joint_data(
+                        joint,
+                        None,
+                        edit_attr_data,
+                        add_attr_data
+                    )
+                    module_path = "{}:{}:{}:{}".format(
+                        rig_module,
+                        build,
+                        side,
+                        rule_item
+                    )
+
+                    self.duplicate_dict["joints"].update(joint_data)
+                    self._set_module_data(
+                        rig_id,
+                        module_path,
+                        self.duplicate_dict
+                    )
+
+
+    def linear_duplicate_joint(self, rule_data, rig_module,
+                               insert_alp=True):
+        '''
+        한 build/side 안에서 한 줄로 이어진 module 전체를 rule별로 복제한다.
+
+        root_type, neck_type, tongue_type처럼 module의 rig_id 순서가 그대로
+        하나의 Joint chain이 되는 경우에 사용한다. primary와 segment를 모두
+        복제하므로 Neck/Tongue의 중간 Joint도 FK/IK에서 누락되지 않는다.
+
+        Args:
+            rule_data (list):
+                생성할 rule 목록. 예: ["fk", "ik", "detail"]
+
+            rig_module (str):
+                self.main_data["modules"]의 module key.
+                예: "root_type", "neck_type", "tongue_type"
+
+            insert_alp (bool):
+                True이면 이름에 rig_build 알파벳을 넣고, False이면 넣지 않는다.
+
+        Example:
+            self.linear_duplicate_joint(
+                root_modules, "root_type", insert_alp=False
+            )
+            self.linear_duplicate_joint(
+                root_modules, "neck_type", insert_alp=True
+            )
+            self.linear_duplicate_joint(
+                root_modules, "tongue_type", insert_alp=True
+            )
+
+        주의:
+            기존 root_dulicate(), neck_duplicate(),
+            primary_dulicate_joint()는 수정하거나 호출하지 않는다.
+        '''
+
+        # ------------------------------------------------------------------
+        # 여기 추가 1:
+        # 공통 메서드가 실제 Maya Joint를 만들기 전에 모든 인자를 검증한다.
+        # Bend는 여러 독립 chain을 만드는 rule이므로 선형 chain 대상에서 뺀다.
+        # ------------------------------------------------------------------
+        if self.main_data is None:
+            raise ValueError(
+                u"linear_duplicate_joint : main_data가 없습니다."
+            )
+
+        if not isinstance(rule_data, list):
+            raise ValueError(
+                u"linear_duplicate_joint : rule_data는 리스트여야 합니다."
+            )
+
+        if not all(
+            isinstance(rule_item, self.string_type)
+            for rule_item in rule_data
+        ):
+            raise ValueError(
+                u"linear_duplicate_joint : "
+                u"rule_data의 모든 요소는 문자열이어야 합니다."
+            )
+
+        if len(set(rule_data)) != len(rule_data):
+            raise ValueError(
+                u"linear_duplicate_joint : rule_data에 중복 rule이 있습니다: "
+                u"{}".format(rule_data)
+            )
+
+        supported_rules = ("fk", "ik", "fkik", "detail")
+        invalid_rules = [
+            rule_item
+            for rule_item in rule_data
+            if rule_item not in supported_rules
+        ]
+        if invalid_rules:
+            raise ValueError(
+                u"linear_duplicate_joint : 지원하지 않는 rule입니다: {}".format(
+                    invalid_rules
+                )
+            )
+
+        if not isinstance(rig_module, self.string_type) or not rig_module:
+            raise ValueError(
+                u"linear_duplicate_joint : rig_module은 빈 문자열이 아니어야 합니다."
+            )
+
+        if not isinstance(insert_alp, bool):
+            raise ValueError(
+                u"linear_duplicate_joint : insert_alp는 bool이어야 합니다."
+            )
+
+        if (
+            "modules" not in self.main_data
+            or rig_module not in self.main_data["modules"]
+        ):
+            raise ValueError(
+                u"linear_duplicate_joint : "
+                u"{} module이 main_data에 없습니다.".format(rig_module)
+            )
+
+        # ------------------------------------------------------------------
+        # 여기 추가 2:
+        # rule/build/side별로 하나의 선형 chain 계획을 만든다.
+        # module에 저장된 rig_ids는 rig_index 순서이므로 그대로 사용한다.
+        # ------------------------------------------------------------------
+        builtPlan_dict = {}
+        module_data = self.main_data["modules"][rig_module]
+
+        for rule_item in rule_data:
+            builtPlan_dict[rule_item] = {}
+
+            for alpha_build, side_data in module_data.items():
+                for side, rig_ids in side_data.items():
+                    path_id = "{}:{}".format(alpha_build, side)
+
+                    if not isinstance(rig_ids, list) or not rig_ids:
+                        raise ValueError(
+                            u"linear_duplicate_joint : "
+                            u"{} 경로의 rig_id 목록이 비어 있습니다.".format(
+                                path_id
+                            )
+                        )
+
+                    first_id = rig_ids[0]
+                    last_id = rig_ids[-1]
+                    first_tags = self.main_data["joints"][first_id]["tags"]
+                    last_tags = self.main_data["joints"][last_id]["tags"]
+
+                    if (
+                        first_tags["rig_jointRole"] != "primary"
+                        or last_tags["rig_jointRole"] != "primary"
+                    ):
+                        raise ValueError(
+                            u"linear_duplicate_joint : {} 경로는 "
+                            u"primary로 시작하고 끝나야 합니다.".format(path_id)
+                        )
+
+                    # ------------------------------------------------------
+                    # 여기 추가 3:
+                    # Tongue처럼 첫 part 자체가 tongue1로 끝나는 chain은
+                    # 전체 Joint를 tongue1, tongue2, ... 순서로 이름 짓는다.
+                    #
+                    # 일반 Neck 방식으로 이름을 만들면 첫 primary tongue1과
+                    # 첫 segment tongue + 1이 같은 이름이 되기 때문이다.
+                    # ------------------------------------------------------
+                    first_part = first_tags["rig_part"]
+                    numbered_match = re.match(
+                        r"^(.*?)([0-9]+)$",
+                        first_part
+                    )
+
+                    numbered_item = None
+                    numbered_start = None
+                    numbered_width = 0
+                    if numbered_match and numbered_match.group(1):
+                        numbered_item = numbered_match.group(1)
+                        numbered_start = int(numbered_match.group(2))
+                        numbered_width = len(numbered_match.group(2))
+
+                    joint_plans = []
+                    segment_index = 0
+                    old_part = None
+
+                    for chain_index, rig_id in enumerate(rig_ids):
+                        if rig_id not in self.main_data["joints"]:
+                            raise ValueError(
+                                u"linear_duplicate_joint : joints 데이터에 "
+                                u"rig_id가 없습니다: {}".format(rig_id)
+                            )
+
+                        joint_data = self.main_data["joints"][rig_id]
+                        tags = joint_data["tags"]
+
+                        joint = joint_data["node"]
+                        part_name = tags["rig_part"]
+                        role = tags["rig_jointRole"]
+                        source_side = tags["rig_side"]
+                        source_alpha = tags["rig_build"]
+
+                        if role not in ("primary", "segment"):
+                            raise ValueError(
+                                u"linear_duplicate_joint : 지원하지 않는 "
+                                u"joint role입니다: rig_id={}, role={}".format(
+                                    rig_id,
+                                    role
+                                )
+                            )
+
+                        if numbered_item is not None:
+                            # tongue1처럼 번호로 시작한 chain은 metadata의
+                            # tongue/tongue3 구분 대신 실제 chain 순서로 번호를
+                            # 이어 붙여 이름 중복을 막는다.
+                            name_item = numbered_item
+                            name_number = str(
+                                numbered_start + chain_index
+                            ).zfill(numbered_width)
+                        else:
+                            name_item = part_name
+
+                            if role == "primary":
+                                name_number = ""
+                                segment_index = 0
+                            else:
+                                if old_part == part_name:
+                                    segment_index += 1
+                                else:
+                                    segment_index = 1
+                                name_number = segment_index
+
+                        # metadata에는 side가 L/R/C로 저장되지만 naming rule의
+                        # 기본 map key는 left/right/center다. 특히 C를 그대로
+                        # 넘기면 M이 아니라 C로 이름이 만들어지므로 변환한다.
+                        naming_side = {
+                            "L": "left",
+                            "R": "right",
+                            "C": "center"
+                        }.get(source_side, source_side)
+
+                        name_alpha = source_alpha if insert_alp else ""
+                        new_name = self.build_name(
+                            item_name=name_item,
+                            side=naming_side,
+                            extra_side="",
+                            alp=name_alpha,
+                            num=name_number,
+                            rule=rule_item,
+                            obj_type="joint"
+                        )
+
+                        old_part = part_name
+                        joint_plans.append((joint, new_name))
+
+                    builtPlan_dict[rule_item][path_id] = joint_plans
+
+        pprint.pprint(builtPlan_dict)
+
+        # ------------------------------------------------------------------
+        # 여기 추가 4:
+        # 각 path를 하나의 Joint chain으로 복제하고 첫 Joint를 world로 분리한다.
+        # ------------------------------------------------------------------
+        for rule_item in rule_data:
+            path_plans = builtPlan_dict[rule_item]
+
+            for path_id, pairs in path_plans.items():
+                build, side = path_id.split(":")
+                duplicated = self.create_joint_module(pairs, rule_item)
+
+                root_parent = cmds.listRelatives(
+                    duplicated[0],
+                    parent=True
+                )
+                if root_parent:
+                    duplicated[0] = cmds.parent(
+                        duplicated[0],
+                        world=True
+                    )[0]
+
+                # ----------------------------------------------------------
+                # 여기 추가 5:
+                # 기존 duplicate들과 같은 rig_id와 module_path 형식으로
+                # 생성된 Joint를 등록한다.
+                # ----------------------------------------------------------
+                for joint in duplicated:
+                    source_id = cmds.getAttr(joint + ".rig_id")
+                    rig_id = "{}:{}".format(source_id, rule_item)
+
+                    edit_attr_data = {
+                        "rig_id": rig_id,
+                        "rig_system": rule_item
+                    }
+                    add_attr_data = {
+                        "source_id": source_id
+                    }
+
+                    joint_data = self._set_joint_data(
+                        joint,
+                        None,
+                        edit_attr_data,
+                        add_attr_data
+                    )
+                    module_path = "{}:{}:{}:{}".format(
+                        rig_module,
+                        build,
+                        side,
+                        rule_item
+                    )
+
+                    self.duplicate_dict["joints"].update(joint_data)
+                    self._set_module_data(
+                        rig_id,
+                        module_path,
+                        self.duplicate_dict
+                    )
+
+
+    def finger_duplicate(self , rule_data  ):
+        if self.main_data is None:
+            raise ValueError( u"finger_duplicate : main_data가 없습니다." )
+        if not isinstance(rule_data , list):
+            raise ValueError( u"finger_duplicate : rule_data는 리스트여야 합니다." )
+        if not all(isinstance(element , self.string_type) for element in rule_data):
+            raise ValueError( u"finger_duplicate : rule_data의 모든 요소는 문자열이어야 합니다." )
+
+        rig_module = "hand_type"
+        id_path_task = {}
+        builtPlan_dict = {}
+        finger_path_task = {}
+
+        index_arrange = ["index" , "middle" , "ring" , "pinky" , "thumb"]
+
+
+        for alpha_build, side_data in self.main_data["modules"][rig_module].items():
+            for side, rig_ids in side_data.items():
+                path_id = "{}:{}".format(alpha_build, side)
+                id_path_task[path_id] = rig_ids
+
+        #pprint.pprint(id_path_task)
+
+
+
+        # 여기 수정 1:
+        # path_id는 현재 처리 중인 "A:L", "A:R" 경로다.
+        # 이전에는 path_axis로 순회하면서 저장할 때는 바깥 for문에 남아 있던
+        # path_id를 사용했기 때문에, L/R 결과가 마지막 path 하나에 덮어써졌다.
+        for path_id, full_path_ids in id_path_task.items():
+            finger_chains = self.build_hand_chains( full_path_ids)
+
+            print (path_id , "____")
+            pprint.pprint(finger_chains)
+            if not finger_chains:
+                raise ValueError(
+                    u"finger_duplicate : 손가락 chain을 찾지 못했습니다: {}".format(
+                        path_id
+                    )
+                )
+            collected_ids = set()
+            '''
+            finger_chains : [['hand_type:A:R:indexRoot:0',
+                            'hand_type:A:R:index1:1',
+                            'hand_type:A:R:index2:2',
+                            'hand_type:A:R:index3:3',
+                            'hand_type:A:R:index4:4'],
+                            ...]
+            '''
+
+
+            for finger_chain in finger_chains:
+                collected_ids.update(finger_chain)
+            missing_ids = set(full_path_ids) - collected_ids
+
+            if missing_ids:
+                raise ValueError(
+                    u"finger_duplicate : chain에 포함되지 않은 joint가 있습니다: "
+                    u"path={}, joints={}".format(
+                        path_id,
+                        sorted(missing_ids)
+                    )
+                )
+
+            # 현재 path의 손가락 체인을 동일한 path key에 저장한다.
+            # 예: A:L 결과는 finger_path_task["A:L"]에 저장한다.
+            finger_path_task[path_id] = finger_chains
+
+        #pprint.pprint(finger_path_task)
+        # 복제이름 정리
+        for rule_item in rule_data:
+            if rule_item not in self.roleCheck:
+                raise ValueError(
+                    u"finger_duplicate : 지원하지 않는 rule입니다: {}".format(
+                        rule_item
+                    )
+                )
+            builtPlan_dict[rule_item] = {} # 초기화, 밸류 부분
+            for path_id, finger_chains in finger_path_task.items():
+                finger_plans = []
+
+                # 여기 수정 2:
+                # finger_chains에는 index/middle/ring/pinky/thumb 체인이 각각
+                # 별도의 list로 들어 있다. 이전 코드에는 이 for문이 없어서
+                # 앞 단계에서 마지막으로 남은 finger_chain 하나만 처리됐다.
+                #
+                # 손가락 하나마다 pairs를 새로 만들어야 create_joint_module()이
+                # 서로 다른 손가락을 하나의 긴 chain으로 연결하지 않는다.
+                for finger_chain in finger_chains:
+                    source_root_id = finger_chain[0]
+                    source_root_data = self.main_data["joints"][source_root_id]
+
+                    # root_part
+                    # indexRoot → index
+                    # middleRoot → middle
+                    # thumbRoot → thumb
+                    root_part = source_root_data["tags"]["rig_part"]
+                    if root_part.endswith("Root"):
+                        finger_name = root_part[:-4]
+                    else:
+                        finger_name = root_part
+
+                    # finger root의 원본 parent_id는 같은 side의 arm wrist다.
+                    # 생성된 finger root는 모든 rule에서 world로 분리하지만,
+                    # 원본 계층을 확인할 수 있도록 복제 계획에는 이 값을 보존한다.
+                    source_parent_id = source_root_data.get("parent_id")
+
+                    if not source_parent_id:
+                        raise ValueError(
+                            u"finger_duplicate : finger root의 parent_id가 없습니다: "
+                            u"{}".format(source_root_id)
+                        )
+
+                    pairs = []
+                    for rig_id in finger_chain:
+                        joint_data = self.main_data["joints"][rig_id]
+                        tags = joint_data["tags"]
+
+                        source_joint = joint_data["node"]
+                        part_name = tags["rig_part"]
+                        role = tags["rig_jointRole"]
+                        side = tags["rig_side"]
+                        alpha = tags["rig_build"]
+                        if role not in self.roleCheck[rule_item]:
+                            continue
+
+                        number_match = re.match(r"^(.*?)([0-9]+)$",part_name)
+                        if number_match:
+                            item_name = number_match.group(1)
+                            number = int(number_match.group(2))
+                        else:
+                            item_name = part_name
+                            number = ""
+
+                        new_name = self.build_name(
+                            item_name=item_name,
+                            side=side,
+                            extra_side="",
+                            alp=alpha,
+                            num=number,
+                            rule=rule_item,
+                            obj_type="joint"
+                        )
+                        pairs.append(( source_joint, new_name))
+
+                    if not pairs:
+                        continue
+
+                    finger_plans.append({
+                        "finger": finger_name,
+                        "source_root_id": source_root_id,
+                        "source_parent_id": source_parent_id,
+                        "pairs": pairs
+                    })
+
+                builtPlan_dict[rule_item][path_id] = finger_plans
+        #복제
+        for rule_item, path_plans in builtPlan_dict.items():
+            for path_id, finger_plans in path_plans.items():
+
+                #path_id : A:L
+                #build   : A
+                #side    : L
+                build, side = path_id.split(":")
+                '''
+                finger_plans.append({
+                                    "finger": finger_name,
+                                    "source_root_id": source_root_id,
+                                    "source_parent_id": source_parent_id,
+                                    "pairs": pairs
+                                })
+                
+                '''
+
+                for finger_plan in finger_plans:
+                    finger_name = finger_plan["finger"]
+
+                    # pairs = [( source_joint, new_name) , (...)]
+                    pairs = finger_plan["pairs"]
+
+                    # pairs 하나에는 손가락 하나만 들어 있으므로,
+                    # 이 호출은 index/middle/ring/pinky/thumb를 각각
+                    # 독립된 joint chain으로 만든다.
+                    duplicated = self.create_joint_module(
+                        pairs,
+                        rule_item
+                    )
+                    if not duplicated:
+                        continue
+
+                    # 여기 수정 3:
+                    # FK/IK를 포함하여 finger_duplicate()가 처리하는 모든
+                    # rule_item의 finger root는 wrist에 parent하지 않는다.
+                    #
+                    # create_joint_module()의 첫 duplicate는 원본 Guide joint의
+                    # 부모 아래에 남을 수 있으므로, wrist parent 코드를 단순히
+                    # 제거하는 것만으로는 부족하다. 현재 부모가 있으면 chain의
+                    # root인 duplicated[0]을 명시적으로 world로 분리한다.
+                    #
+                    # index1 이후의 자식들은 indexRoot 아래에 이미 연결되어
+                    # 있으므로 root 하나만 world로 보내도 손가락 내부 계층은
+                    # 그대로 유지된다.
+                    current_parent = cmds.listRelatives(
+                        duplicated[0],
+                        parent=True
+                    ) or []
+
+                    if current_parent:
+                        world_result = cmds.parent(
+                            duplicated[0],
+                            world=True
+                        )
+
+                        if not world_result:
+                            raise RuntimeError(
+                                u"finger_duplicate : finger root를 world로 "
+                                u"분리하지 못했습니다: "
+                                u"finger={}, rule={}".format(
+                                    duplicated[0],
+                                    rule_item
+                                )
+                            )
+
+                        # cmds.parent()는 처리된 node 이름을 list로 반환한다.
+                        duplicated[0] = world_result[0]
+
+                    # 모든 rule의 finger root가 실제로 world에 있는지 재검사한다.
+                    # 부모가 하나라도 남아 있으면 metadata 저장을 진행하지 않는다.
+                    actual_parent_paths = cmds.listRelatives(
+                        duplicated[0],
+                        parent=True,
+                        fullPath=True
+                    ) or []
+
+                    if actual_parent_paths:
+                        raise RuntimeError(
+                            u"finger_duplicate : finger root가 world에 있지 않습니다: "
+                            u"finger={}, rule={}, parent={}".format(
+                                duplicated[0],
+                                rule_item,
+                                actual_parent_paths
+                            )
+                        )
+
+                    #복제 joint의 metadata와 module 경로 등록
+                    for joint in duplicated:
+                        source_id = cmds.getAttr(
+                        joint + ".rig_id"
+                        )
+
+                        # 새 rig_id:
+                        #
+                        # hand_type:A:L:index1:1:fk
+                        # hand_type:A:L:index1:1:ik
+                        rig_id = "{}:{}".format(
+                            source_id,
+                            rule_item
+                        )
+
+                        edit_attr_data = {
+                            "rig_id": rig_id,
+                            "rig_system": rule_item
+                        }
+
+                        add_attr_data = {
+                            "source_id": source_id
+                        }
+
+                        joint_data = self._set_joint_data(
+                            joint,
+                            None,
+                            edit_attr_data,
+                            add_attr_data
+                        )
+
+                        self.duplicate_dict["joints"].update(
+                            joint_data
+                        )
+
+                        # 손가락별 chain을 module 데이터에서도 구분한다.
+                        #
+                        # 예:
+                        #     hand_type:A:L:fk:index
+                        #     hand_type:A:L:fk:middle
+                        #     hand_type:A:L:ik:thumb
+                        module_path = "{}:{}:{}:{}:{}".format(
+                            rig_module,
+                            build,
+                            side,
+                            rule_item,
+                            finger_name
+                        )
+
+                        self._set_module_data(
+                            rig_id,
+                            module_path,
+                            self.duplicate_dict
+                        )
+
+
+
+
+
+
+                
+
+
+
+
+        
+
+
+    def build_hand_chains(self, full_path_ids):
+        '''
+        full_path_ids에 섞여 있는 hand joint를
+        손가락별 독립 chain으로 분리한다.
+
+        입력 예시:
+            full_path_ids = [
+                "hand_type:A:L:indexRoot:0",
+                "hand_type:A:L:middleRoot:0",
+                "hand_type:A:L:pinkyRoot:0",
+                "hand_type:A:L:ringRoot:0",
+                "hand_type:A:L:thumbRoot:0",
+
+                "hand_type:A:L:index1:1",
+                "hand_type:A:L:middle1:1",
+                "hand_type:A:L:pinky1:1",
+                "hand_type:A:L:ring1:1",
+                "hand_type:A:L:thumb1:1",
+
+                "hand_type:A:L:index2:2",
+                "hand_type:A:L:middle2:2",
+                "hand_type:A:L:pinky2:2",
+                "hand_type:A:L:ring2:2",
+                "hand_type:A:L:thumb2:2",
+
+                "hand_type:A:L:index3:3",
+                "hand_type:A:L:middle3:3",
+                "hand_type:A:L:pinky3:3",
+                "hand_type:A:L:ring3:3",
+                "hand_type:A:L:thumb3:3",
+
+                "hand_type:A:L:index4:4",
+                "hand_type:A:L:middle4:4",
+                "hand_type:A:L:pinky4:4",
+                "hand_type:A:L:ring4:4"
+            ]
+        '''
+
+        # full_path_ids를 set으로 변환한다.
+        #
+        # 목적:
+        #     특정 parent_id 또는 child_id가 현재 hand module에
+        #     포함되어 있는지 빠르게 확인하기 위함
+        #
+        # 결과 예시:
+        #     {
+        #         "hand_type:A:L:indexRoot:0",
+        #         "hand_type:A:L:index1:1",
+        #         "hand_type:A:L:index2:2",
+        #         ...
+        #         "hand_type:A:L:thumb3:3"
+        #     }
+        #
+        # set의 출력 순서는 보장되지 않지만,
+        # 여기서는 포함 여부만 검사하므로 "순서"는 중요하지 않다. 검사용 템플릿
+        hand_id_set = set(full_path_ids)
+
+        # 각 손가락의 시작 joint ID를 저장한다.
+        #
+        # 예상 최종 결과:
+        #     [
+        #         "hand_type:A:L:indexRoot:0",
+        #         "hand_type:A:L:middleRoot:0",
+        #         "hand_type:A:L:pinkyRoot:0",
+        #         "hand_type:A:L:ringRoot:0",
+        #         "hand_type:A:L:thumbRoot:0"
+        #     ]
+        finger_root_ids = []
+
+        # 완성된 손가락 chain들을 저장한다.
+        #
+        # 예상 최종 구조:
+        #     [
+        #         [indexRoot, index1, index2, index3, index4],
+        #         [middleRoot, middle1, middle2, middle3, middle4],
+        #         [pinkyRoot, pinky1, pinky2, pinky3, pinky4],
+        #         [ringRoot, ring1, ring2, ring3, ring4],
+        #         [thumbRoot, thumb1, thumb2, thumb3]
+        #     ]
+        finger_chains = []
+
+        # ================================================================
+        # 첫 번째 for문
+        #
+        # 목적:
+        #     전체 hand joint 중 각 손가락의 시작 joint만 찾는다.
+        #
+        # 판단 기준:
+        #     현재 joint의 parent_id가 hand_id_set 안에 없으면
+        #     해당 joint는 손가락의 root다.
+        #
+        # 손가락 root의 부모는 arm wrist이므로:
+        #
+        #     indexRoot.parent_id
+        #         = "arm_type:A:L:wrist:3"
+        #
+        #     "arm_type:A:L:wrist:3"은 hand_id_set에 없음
+        #         → indexRoot는 finger root
+        #
+        # 일반 손가락 joint의 부모는 같은 hand module에 있으므로:
+        #
+        #     index1.parent_id
+        #         = "hand_type:A:L:indexRoot:0"
+        #
+        #     indexRoot는 hand_id_set에 있음
+        #         → index1은 finger root가 아님
+        # ================================================================
+        for rig_id in full_path_ids:
+            joint_data = self.main_data["joints"][rig_id]
+            parent_id = joint_data.get("parent_id")
+
+            # ------------------------------------------------------------
+            # 순회 예시 1
+            #
+            # rig_id:
+            #     "hand_type:A:L:indexRoot:0"
+            #
+            # parent_id:
+            #     "arm_type:A:L:wrist:3"
+            #
+            # parent_id in hand_id_set:
+            #     False
+            #
+            # 결과:
+            #     finger_root_ids에 indexRoot 추가
+            # ------------------------------------------------------------
+
+            # ------------------------------------------------------------
+            # 순회 예시 2
+            #
+            # rig_id:
+            #     "hand_type:A:L:middleRoot:0"
+            #
+            # parent_id:
+            #     "arm_type:A:L:wrist:3"
+            #
+            # parent_id in hand_id_set:
+            #     False
+            #
+            # 결과:
+            #     finger_root_ids에 middleRoot 추가
+            # ------------------------------------------------------------
+
+            # ------------------------------------------------------------
+            # 순회 예시 3
+            #
+            # rig_id:
+            #     "hand_type:A:L:index1:1"
+            #
+            # parent_id:
+            #     "hand_type:A:L:indexRoot:0"
+            #
+            # parent_id in hand_id_set:
+            #     True
+            #
+            # 결과:
+            #     index1은 finger_root_ids에 추가하지 않음
+            # ------------------------------------------------------------
+
+            if parent_id not in hand_id_set:
+                finger_root_ids.append(rig_id)
+
+            # 실제 순회 값을 확인하고 싶다면 임시로 사용:
+            #
+            # print(
+            #     "root check:",
+            #     "rig_id =", rig_id,
+            #     "parent_id =", parent_id,
+            #     "is_root =", parent_id not in hand_id_set
+            # )
+
+        # 첫 번째 for문 종료 후 결과:
+        #
+        # finger_root_ids = [
+        #     "hand_type:A:L:indexRoot:0",
+        #     "hand_type:A:L:middleRoot:0",
+        #     "hand_type:A:L:pinkyRoot:0",
+        #     "hand_type:A:L:ringRoot:0",
+        #     "hand_type:A:L:thumbRoot:0"
+        # ]
+
+
+
+        # ================================================================
+        # 두 번째 for문
+        #
+        # 목적:
+        #     위에서 찾은 각각의 finger root부터 자식을 따라가면서
+        #     손가락별 독립 chain을 만든다.
+        #
+        # 각 순회의 root_id:
+        #
+        #     첫 번째 순회 → indexRoot
+        #     두 번째 순회 → middleRoot
+        #     세 번째 순회 → pinkyRoot
+        #     네 번째 순회 → ringRoot
+        #     다섯 번째 순회 → thumbRoot
+        # ================================================================
+        for root_id in finger_root_ids:
+
+            # 현재 손가락 하나의 joint ID를 순서대로 저장한다.
+            #
+            # indexRoot 처리 중 예상 결과:
+            #     [
+            #         "hand_type:A:L:indexRoot:0",
+            #         "hand_type:A:L:index1:1",
+            #         "hand_type:A:L:index2:2",
+            #         "hand_type:A:L:index3:3",
+            #         "hand_type:A:L:index4:4"
+            #     ]
+            chain = []
+
+            # 이미 방문한 joint ID를 기록한다.
+            #
+            # 잘못된 children 관계 때문에:
+            #
+            #     index1 → index2 → index1
+            #
+            # 같은 순환이 발생하는 것을 검사하기 위한 데이터다.
+            visited = set()
+
+            # while문이 처음 검사할 joint는 현재 finger root다.
+            #
+            # 첫 번째 for 순회 예시:
+            #     current_id = "hand_type:A:L:indexRoot:0"
+            current_id = root_id
+
+            # ============================================================
+            # while문
+            #
+            # current_id를 chain에 넣은 다음,
+            # 현재 joint의 hand 내부 자식을 찾아 current_id로 교체한다.
+            #
+            # index의 경우:
+            #
+            #     indexRoot
+            #         ↓
+            #     index1
+            #         ↓
+            #     index2
+            #         ↓
+            #     index3
+            #         ↓
+            #     index4
+            #         ↓
+            #     None → while 종료
+            # ============================================================
+            while current_id is not None:
+
+                # --------------------------------------------------------
+                # index 첫 번째 while 순회
+                #
+                # current_id:
+                #     "hand_type:A:L:indexRoot:0"
+                #
+                # visited:
+                #     set()
+                #
+                # chain:
+                #     []
+                # --------------------------------------------------------
+
+                # current_id가 이미 visited에 있다면,
+                # 같은 joint로 다시 돌아온 것이므로 순환 구조다.
+                if current_id in visited:
+                    raise ValueError(
+                        u"hand_duplicate : hand joint 계층이 순환합니다: {}".format(
+                            current_id
+                        )
+                    )
+
+                # 현재 joint를 방문한 것으로 기록한다.
+                visited.add(current_id)
+
+                # 현재 joint를 손가락 chain에 추가한다.
+                chain.append(current_id)
+
+                # indexRoot 첫 순회 직후 결과:
+                #
+                # visited = {
+                #     "hand_type:A:L:indexRoot:0"
+                # }
+                #
+                # chain = [
+                #     "hand_type:A:L:indexRoot:0"
+                # ]
+
+                # 현재 joint의 전체 데이터를 가져온다.
+                
+
+                # 현재 joint의 children_ids 중에서
+                # 같은 hand module에 포함된 자식만 남긴다.
+                #
+                # indexRoot 예시:
+                #
+                # joint_data["children_ids"] = [
+                #     "hand_type:A:L:index1:1"
+                # ]
+                #
+                # hand_children = [
+                #     "hand_type:A:L:index1:1"
+                # ]
+                joint_data = self.main_data["joints"][current_id]
+                #print ("joint_data : {}" .format(joint_data))
+                hand_children = [child_id for child_id in joint_data.get("children_ids", [])if child_id in hand_id_set]
+
+                # 손가락은 하나의 직선 chain이어야 한다.
+                #
+                # 정상:
+                #     index1 → index2
+                #
+                # 비정상:
+                #     index1 → index2
+                #            → middle2
+                #
+                # hand 내부 자식이 2개 이상이면 잘못된 데이터로 판단한다.
+                if len(hand_children) > 1:
+                    raise ValueError(
+                        u"hand_duplicate : 손가락 joint에 자식이 여러 개입니다: "
+                        u"joint={}, children={}".format(
+                            current_id,
+                            hand_children
+                        )
+                    )
+
+                if hand_children:
+                    # 자식이 있으면 그 자식을 다음 while의 current_id로 지정한다.
+                    #
+                    # indexRoot 순회 결과:
+                    #
+                    # hand_children = [
+                    #     "hand_type:A:L:index1:1"
+                    # ]
+                    #
+                    # current_id:
+                    #     "hand_type:A:L:index1:1"
+                    current_id = hand_children[0]
+
+                else:
+                    # hand 내부 자식이 없으면 현재 joint가 손가락 끝이다.
+                    #
+                    # index4 예시:
+                    #
+                    # hand_children = []
+                    # current_id = None
+                    #
+                    # 다음 while 조건이 False가 되어 반복이 종료된다.
+                    current_id = None
+
+                # 실제 while 진행 과정을 확인하고 싶다면 임시로 사용:
+                #
+                # print(
+                #     "chain walk:",
+                #     "root_id =", root_id,
+                #     "chain =", chain,
+                #     "next_id =", current_id
+                # )
+
+            # indexRoot의 while 종료 결과:
+            #
+            # chain = [
+            #     "hand_type:A:L:indexRoot:0",
+            #     "hand_type:A:L:index1:1",
+            #     "hand_type:A:L:index2:2",
+            #     "hand_type:A:L:index3:3",
+            #     "hand_type:A:L:index4:4"
+            # ]
+
+            # 완성된 손가락 하나의 chain을 전체 결과에 추가한다.
+            finger_chains.append(chain)
+
+            # 두 번째 for문의 누적 결과:
+            #
+            # index 처리 후:
+            # finger_chains = [
+            #     [indexRoot, index1, index2, index3, index4]
+            # ]
+            #
+            # middle 처리 후:
+            # finger_chains = [
+            #     [indexRoot, index1, index2, index3, index4],
+            #     [middleRoot, middle1, middle2, middle3, middle4]
+            # ]
+            #
+            # pinky 처리 후:
+            # finger_chains = [
+            #     [indexRoot, index1, index2, index3, index4],
+            #     [middleRoot, middle1, middle2, middle3, middle4],
+            #     [pinkyRoot, pinky1, pinky2, pinky3, pinky4]
+            # ]
+            #
+            # 모든 root 처리 후:
+            # finger_chains = [
+            #     [indexRoot, index1, index2, index3, index4],
+            #     [middleRoot, middle1, middle2, middle3, middle4],
+            #     [pinkyRoot, pinky1, pinky2, pinky3, pinky4],
+            #     [ringRoot, ring1, ring2, ring3, ring4],
+            #     [thumbRoot, thumb1, thumb2, thumb3]
+            # ]
+
+        # 손가락별로 분리된 전체 chain 목록을 반환한다.
+        return finger_chains
 
             
     def _set_joint_data(self,object_item,check_attrs=None,extra_edit_dict=None,add_attr_dict=None):
@@ -1551,27 +3708,27 @@ class create_base_rig_joint():
         
 
 
-    def create_joint_module(self , jointKey_nameValue_dict ,edit_rig_system = "" ):
+    def create_joint_module(self , jointKey_nameValue_list ,edit_rig_system = "" ):
 
-        if not isinstance(jointKey_nameValue_dict , dict):
-            raise ValueError(u"create_joint_module : {} 는 반드시 dict 자료형 이어야합니다. {joint_name : rename_item} ".format(jointKey_nameValue_dict))
-        if not all(cmds.attributeQuery("rig_system" , node = joint_item , ex=True ) for joint_item in jointKey_nameValue_dict.keys()):
+        if not isinstance(jointKey_nameValue_list , list):
+            raise ValueError(u"create_joint_module : {} 는 반드시 list 자료형 이어야합니다. [joint_name, rename_item] ".format(jointKey_nameValue_list))
+        if not all(cmds.attributeQuery("rig_system" , node = joint_item[0] , ex=True ) for joint_item in jointKey_nameValue_list):
             raise ValueError(u"create_joint_module : {} 의 요소는 반드시 rig_system 라는 string attr를 가지고 있어야 합니다.".format(edit_rig_system))
         if not all(
-            cmds.getAttr("{}.rig_system".format(joint_item), type=True) == "string"
-            for joint_item in jointKey_nameValue_dict.keys()
+            cmds.getAttr("{}.rig_system".format(joint_item[0]), type=True) == "string"
+            for joint_item in jointKey_nameValue_list
         ):
             raise ValueError(u"create_joint_module : {} 의 요소는 반드시 rig_system 라는 string attr를 가지고 있어야 합니다.".format(edit_rig_system))
         createJointManager = jointControlManager()
 
         parent = None
         return_list = []
-        for joint_item , name_string in jointKey_nameValue_dict.items():
+        for joint_item , name_string in jointKey_nameValue_list:
             exist_joint = cmds.objExists(joint_item)
             check_string = isinstance(name_string , self.string_type)
 
             if not exist_joint or not check_string:
-                raise ValueError (u"create_joint_module : dict의 {} , {} 이 존재하지않거나 , 문자열이 아닙니다." .format(joint_item , name_string))
+                raise ValueError (u"create_joint_module : list의 {} , {} 이 존재하지않거나 , 문자열이 아닙니다." .format(joint_item , name_string))
             new_joint = createJointManager.duplicate_joint( joint_item ,name_string , parent)
             return_list.append(new_joint)
             parent = new_joint 

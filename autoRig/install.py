@@ -47,20 +47,27 @@ def onMayaDroppedPythonFile(*args):
 import sys
 import os
 ToolPath = r"{path}"
-
-if ToolPath not in sys.path:
-    sys.path.append(ToolPath)
-
 parentPath = os.path.dirname(ToolPath)
-if parentPath not in sys.path:
-    sys.path.append(parentPath)
 
-import autoRig
+# autoRig.py를 top-level module로 로드하지 않고 autoRig package로 로드한다.
+# 프로젝트 폴더 자체가 sys.path에 있으면 다른 프로젝트의 tools package와
+# 충돌할 수 있으므로 부모 폴더만 검색 경로의 최우선에 둔다.
+if ToolPath in sys.path:
+    sys.path.remove(ToolPath)
+if parentPath not in sys.path:
+    sys.path.insert(0, parentPath)
+
+# 이전 shelf가 autoRig.py를 top-level module로 로드한 Maya session도 정리한다.
+loadedAutoRig = sys.modules.get("autoRig")
+if loadedAutoRig is not None and not hasattr(loadedAutoRig, "__path__"):
+    del sys.modules["autoRig"]
+
+from autoRig import autoRig as autoRigModule
 try:
     import importlib
-    importlib.reload(autoRig)
+    importlib.reload(autoRigModule)
 except:
-    reload(autoRig)
+    reload(autoRigModule)
 
 if __name__ == "__main__":
     try:
@@ -69,7 +76,7 @@ if __name__ == "__main__":
     except:
         pass
 
-    autoRigUi = autoRig.DesignerUI()
+    autoRigUi = autoRigModule.DesignerUI()
     autoRigUi.show()
 """
     final_command = command_template.format(path=current_dir)

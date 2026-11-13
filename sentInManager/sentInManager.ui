@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SentInManager</class>
+ <widget class="QWidget" name="SentInManager">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>980</width><height>970</height></rect></property>
+  <property name="windowTitle"><string>Sent In Manager</string></property>
+  <property name="styleSheet">
+   <string notr="true">
+QDialog, QWidget#SentInManager {
+    background-color: #1e1e1e;
+    color: #d4d4d4;
+    font-family: "Segoe UI";
+    font-size: 12px;
+}
+QGroupBox {
+    background-color: #252526;
+    border: 1px solid #3c3c3c;
+    border-radius: 5px;
+    margin-top: 12px;
+    padding-top: 7px;
+    color: #c5c5c5;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 5px;
+    background-color: #252526;
+}
+QLabel { color: #cccccc; background: transparent; }
+QLineEdit, QComboBox, QPlainTextEdit {
+    background-color: #313131;
+    color: #e7e7e7;
+    border: 1px solid #4a4a4a;
+    border-radius: 4px;
+    padding: 5px 8px;
+    selection-background-color: #264f78;
+}
+QLineEdit:focus, QComboBox:focus {
+    border: 1px solid #3794ff;
+}
+QLineEdit[readOnly="true"] {
+    background-color: #292929;
+    color: #a9b0b8;
+}
+QComboBox::drop-down {
+    border-left: 1px solid #4a4a4a;
+    width: 22px;
+}
+QComboBox QAbstractItemView {
+    background-color: #252526;
+    color: #d4d4d4;
+    border: 1px solid #454545;
+    selection-background-color: #264f78;
+}
+QMenu {
+    background-color: #252526;
+    color: #d4d4d4;
+    border: 1px solid #454545;
+}
+QMenu::item { padding: 5px 20px; }
+QMenu::item:selected { background-color: #264f78; }
+QPushButton {
+    background-color: #3a3d41;
+    color: #f0f0f0;
+    border: 1px solid #55585c;
+    border-radius: 4px;
+    padding: 6px 11px;
+    min-height: 23px;
+}
+QPushButton:hover { background-color: #50545a; border-color: #6b7178; }
+QPushButton:pressed { background-color: #2d3136; }
+QPushButton:disabled { background-color: #303033; color: #777777; border-color: #414141; }
+QPushButton#submit_Btn, QPushButton#validate_Btn {
+    background-color: #0e639c;
+    border-color: #1177bb;
+}
+QPushButton#submit_Btn:hover, QPushButton#validate_Btn:hover {
+    background-color: #1177bb;
+}
+QPushButton#submit_Btn:disabled {
+    background-color: #313945;
+    color: #7f8790;
+    border-color: #404958;
+}
+QTreeView, QTableWidget, QListWidget {
+    background-color: #1f1f1f;
+    alternate-background-color: #252526;
+    color: #d4d4d4;
+    border: 1px solid #3c3c3c;
+    gridline-color: #3c3c3c;
+    selection-background-color: #264f78;
+    selection-color: #ffffff;
+    outline: none;
+}
+QTreeView::item, QTableWidget::item, QListWidget::item {
+    padding: 3px;
+}
+QHeaderView::section {
+    background-color: #2d2d30;
+    color: #cccccc;
+    border: 0;
+    border-right: 1px solid #454545;
+    border-bottom: 1px solid #454545;
+    padding: 5px;
+}
+QSplitter::handle { background-color: #3c3c3c; width: 3px; }
+QCheckBox { color: #cccccc; spacing: 7px; }
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border: 1px solid #717171;
+    border-radius: 3px;
+    background-color: #313131;
+}
+QCheckBox::indicator:checked { background-color: #0e639c; border-color: #3794ff; }
+QScrollBar:vertical, QScrollBar:horizontal { background-color: #252526; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
+    background-color: #515151;
+    border-radius: 4px;
+    min-height: 22px;
+    min-width: 22px;
+}
+   </string>
+  </property>
+  <layout class="QVBoxLayout" name="mainLayout">
+   <item>
+    <widget class="QGroupBox" name="sceneGroup">
+     <property name="title"><string>현재 Maya 씬과 작업 디렉토리</string></property>
+     <layout class="QVBoxLayout" name="sceneLayout">
+      <item>
+       <layout class="QHBoxLayout" name="scenePathLayout">
+        <item><widget class="QLineEdit" name="currentPath_Le"><property name="readOnly"><bool>true</bool></property><property name="placeholderText"><string>현재 열린 씬 경로 없음</string></property></widget></item>
+        <item><widget class="QPushButton" name="refreshScene_Btn"><property name="text"><string>씬 다시 읽기</string></property></widget></item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="sceneDirectoryLayout">
+        <item><widget class="QLabel" name="sceneDirectoryTitle_Label"><property name="text"><string>현재 작업 디렉토리</string></property></widget></item>
+        <item><widget class="QLineEdit" name="sceneDirectory_Le"><property name="readOnly"><bool>true</bool></property></widget></item>
+        <item><widget class="QPushButton" name="sceneDirectory_select_Btn"><property name="text"><string>폴더 선택</string></property></widget></item>
+        <item><widget class="QPushButton" name="parentDirectory_Btn"><property name="toolTip"><string>현재 작업 디렉토리의 바로 위 폴더로 이동</string></property><property name="text"><string>상위 폴더</string></property></widget></item>
+       </layout>
+      </item>
+      <item><widget class="QLabel" name="sceneState_Label"><property name="text"><string>씬 상태를 확인하는 중...</string></property></widget></item>
+      <item><widget class="QLabel" name="latestScene_Label"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>작업 폴더 기준 최신 씬을 확인하는 중...</string></property></widget></item>
+     </layout>
+   </widget>
+  </item>
+   <item>
+    <widget class="QGroupBox" name="sourcePathGroup">
+     <property name="title"><string>작업 폴더 (파일 목록의 기준)</string></property>
+     <layout class="QHBoxLayout" name="sourcePathLayout">
+      <item><widget class="QLineEdit" name="sourcePath_Le"><property name="placeholderText"><string>파일을 선택할 작업 폴더를 지정하세요</string></property></widget></item>
+      <item><widget class="QPushButton" name="sourcePath_select_Btn"><property name="text"><string>폴더 선택</string></property></widget></item>
+      <item><widget class="QPushButton" name="useSceneDirectory_Btn"><property name="text"><string>열린 씬 폴더 사용</string></property></widget></item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="destinationGroup">
+     <property name="title"><string>제출 경로</string></property>
+     <layout class="QVBoxLayout" name="destinationLayout">
+      <item>
+       <layout class="QHBoxLayout" name="presetLayout">
+        <item><widget class="QLabel" name="presetTitle_Label"><property name="text"><string>프리셋</string></property></widget></item>
+        <item><widget class="QComboBox" name="preset_Combo"/></item>
+        <item><widget class="QPushButton" name="savePreset_Btn"><property name="text"><string>현재 경로 저장</string></property></widget></item>
+        <item><widget class="QPushButton" name="deletePreset_Btn"><property name="text"><string>삭제</string></property></widget></item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="destinationPathLayout">
+        <item><widget class="QLabel" name="destinationTitle_Label"><property name="text"><string>기본 폴더</string></property></widget></item>
+        <item><widget class="QLineEdit" name="sentInPath_Le"><property name="placeholderText"><string>기존 원청 제출 폴더 (예: Y:/원청)</string></property></widget></item>
+        <item><widget class="QPushButton" name="sentInPath_select_Btn"><property name="text"><string>폴더 선택</string></property></widget></item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="folderTemplateLayout">
+        <item><widget class="QLabel" name="folderTemplateTitle_Label"><property name="text"><string>추가 폴더</string></property></widget></item>
+        <item><widget class="QLineEdit" name="folderTemplate_Le"><property name="placeholderText"><string>예: {date}_컨펌요청/rig ({date}는 오늘 날짜)</string></property></widget></item>
+       </layout>
+      </item>
+      <item><widget class="QLabel" name="finalPath_Label"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>최종 제출 폴더: 기본 폴더를 먼저 지정하세요.</string></property></widget></item>
+      <item>
+       <layout class="QHBoxLayout" name="submissionFolderActionsLayout">
+        <item><widget class="QPushButton" name="createFolder_Btn"><property name="text"><string>추가 폴더 만들기</string></property></widget></item>
+        <item><widget class="QPushButton" name="openSubmissionFolder_Btn"><property name="text"><string>제출 폴더 열기</string></property></widget></item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QSplitter" name="fileSplitter">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="minimumSize"><size><width>0</width><height>240</height></size></property>
+     <widget class="QGroupBox" name="sourceGroup">
+     <property name="title"><string>작업 폴더 항목 (파일·폴더 선택)</string></property>
+      <layout class="QVBoxLayout" name="sourceLayout">
+       <item>
+        <layout class="QHBoxLayout" name="excludeLayout">
+         <item><widget class="QLabel" name="excludeTitle_Label"><property name="text"><string>검색 제외</string></property></widget></item>
+         <item><widget class="QLineEdit" name="exclude_Le"><property name="placeholderText"><string>이름 일부를 쉼표로 구분 (예: _backup, uselist.ods)</string></property></widget></item>
+         <item><widget class="QPushButton" name="refreshFileList_Btn"><property name="text"><string>재탐색</string></property></widget></item>
+        </layout>
+       </item>
+       <item><widget class="QTreeView" name="treeView"><property name="toolTip"><string>파일·폴더를 오른쪽 클릭해 검색 제외를 추가하거나 제거할 수 있습니다.</string></property><property name="selectionMode"><enum>QAbstractItemView::ExtendedSelection</enum></property><property name="sortingEnabled"><bool>true</bool></property></widget></item>
+      </layout>
+     </widget>
+     <widget class="QGroupBox" name="selectedGroup">
+     <property name="title"><string>복사 예정 파일·폴더 및 제출 위치</string></property>
+      <layout class="QVBoxLayout" name="selectedLayout">
+       <item><widget class="QTableWidget" name="selectedFiles_Table"><property name="editTriggers"><enum>QAbstractItemView::NoEditTriggers</enum></property><property name="selectionMode"><enum>QAbstractItemView::NoSelection</enum></property><property name="columnCount"><number>2</number></property><property name="rowCount"><number>0</number></property><column><property name="text"><string>선택 항목</string></property></column><column><property name="text"><string>제출 위치</string></property></column></widget></item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="validationGroup">
+     <property name="title"><string>최신 버전 및 제출 경로 검증</string></property>
+     <layout class="QVBoxLayout" name="validationLayout">
+      <item><widget class="QListWidget" name="validation_List"><property name="minimumSize"><size><width>0</width><height>110</height></size></property></widget></item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="actionLayout">
+     <item><widget class="QCheckBox" name="openFolder_CB"><property name="text"><string>완료 후 제출 폴더 열기</string></property></widget></item>
+     <item><spacer name="actionSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     <item><widget class="QPushButton" name="validate_Btn"><property name="text"><string>검증</string></property></widget></item>
+     <item><widget class="QPushButton" name="submit_Btn"><property name="enabled"><bool>false</bool></property><property name="text"><string>선택 항목 제출</string></property></widget></item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

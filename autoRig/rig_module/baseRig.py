@@ -5,7 +5,7 @@ import maya.OpenMaya as om
 import  os,copy ,json , re
 
 
-from autoRig_config import AUTO_RIG_ROOT, GUIDE_RIGS_PATH
-from tools import controlAttribute , controlObject , naming , createObject , match , grouping
+from autoRig.autoRig_config import AUTO_RIG_ROOT, GUIDE_RIGS_PATH
+from autoRig.tools import controlAttribute, controlObject, naming, createObject, match, grouping
 
 

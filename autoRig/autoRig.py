@@ -29,9 +29,9 @@ if CURRENT_DIR not in sys.path:
 
 
 
-import autoRig_config as config
-from rig_module import guideManager, jointData
-from tools import controlAttribute ,controlObject , pysideHelper , naming 
+from autoRig import autoRig_config as config
+from autoRig.rig_module import guideManager, jointData
+from autoRig.tools import controlAttribute, controlObject, pysideHelper, naming
 
 
 ui_name = "autoRig.ui"
@@ -199,6 +199,8 @@ class DesignerUI(QtWidgets.QDialog):
         self.ui.create_main_guideJnt_Btn.clicked.connect(self.create_guide_joint)
         self.ui.build_Btn.clicked.connect(self.crete_base_joint)
 
+
+
     def crete_base_joint(self):
         self._read_guide_data()
         self.set_name_rule()
@@ -219,13 +221,27 @@ class DesignerUI(QtWidgets.QDialog):
         create_base_rig_manager = jointData.create_base_rig_joint()
         create_base_rig_manager.set_main_data(self.base_jnt_data)
         create_base_rig_manager.set_naming_rule(self._namingRule)
-        root_modules = [ "fk" , "detail"]
+        root_modules = [ "fk" , "ik" , "detail"]
+        basic_modules = ["fk" , "ik" , "fkik" , "bend" , "detail"]
+        hand_modules = ["fk" , "ik"]
+
 
         root_joints = create_base_rig_manager.organize_joint_data(self.base_jnt_data , "root_type" , "A" , "C")
         
-        create_base_rig_manager.root_dulicate(root_modules)
-
+        create_base_rig_manager.linear_duplicate_joint(root_modules,"root_type",insert_alp=False)
+        create_base_rig_manager.primary_dulicate_joint(basic_modules , "leg_type" , ("toe" , "toeEnd"))
+        # 원소가 하나인 튜플은 (element , )이라고 표현해야함
+        create_base_rig_manager.primary_dulicate_joint(basic_modules , "arm_type" , ("wristEnd", ) ,1) 
+        # Neck의 중간 Joint는 segment role이다.
+        # primary_dulicate_joint()를 사용하면 FK/IK에서 segment가 빠지므로,
+        # primary와 segment를 모두 복제하는 Neck 전용 메서드를 사용한다.
+        create_base_rig_manager.linear_duplicate_joint(root_modules,"neck_type",insert_alp=True)
+        create_base_rig_manager.linear_duplicate_joint(root_modules,"tongue_type",insert_alp=True)
+        create_base_rig_manager.finger_duplicate(hand_modules)
+        pprint.pprint (create_base_rig_manager._set_module_data)
         
+
+
 
 
 

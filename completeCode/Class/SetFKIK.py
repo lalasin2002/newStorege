@@ -21,12 +21,62 @@ class SetFKIK():
         self.RGB = ['R' , 'G' , 'B']
         self.Attr = Attr
         self.item = item
+        self.Num_Bool = False
+        self.Vis_Bool = False
+        self.BlendNode = None
 
         self.Switch = self.item + '.{}' .format(self.Attr)
         # 이미 존재하는 속성에서 min/max 값을 쿼리합니다.
         # 이 부분은 'item'에 'Attr' 속성이 이미 있고 min/max 값이 설정되어 있다고 가정합니다.
         self.Min = cmds.addAttr(self.Switch ,q =1 , min =1)
         self.Max = cmds.addAttr(self.Switch ,q =1 , max =1)
+
+    def _nodeName(self, item, purpose, nodeType):
+        """Return {direction}_{part}_{purpose}_{nodeType}."""
+        leafName = item.rsplit("|", 1)[-1]
+        namespace = ""
+        if ":" in leafName:
+            namespace, leafName = leafName.rsplit(":", 1)
+            namespace += ":"
+
+        nameTokens = leafName.split("_")
+        direction = nameTokens[0] if nameTokens else "node"
+        part = nameTokens[1] if len(nameTokens) > 1 else "item"
+        return "{}{}_{}_{}_{}".format(
+            namespace,
+            direction,
+            part,
+            purpose.strip("_"),
+            nodeType.strip("_")
+        )
+
+    def _connectConstraintWeights(self, constraintNode, constraintType, blendNode):
+        """Connect the FK/IK blend outputs to two constraint weights."""
+        constraintCommand = getattr(cmds, constraintType)
+        weightAliases = constraintCommand(
+            constraintNode,
+            q = True,
+            weightAliasList = True
+        ) or []
+
+        if len(weightAliases) != 2:
+            raise RuntimeError(
+                "{} weight count is not 2: {}".format(
+                    constraintNode,
+                    weightAliases
+                )
+            )
+
+        cmds.connectAttr(
+            blendNode + ".outputR",
+            "{}.{}".format(constraintNode, weightAliases[0]),
+            f = True
+        )
+        cmds.connectAttr(
+            blendNode + ".outputG",
+            "{}.{}".format(constraintNode, weightAliases[1]),
+            f = True
+        )
 
 
     def Jnt_Array(self , FK_lst , IK_lst , FKIK_lst):
@@ -75,15 +125,17 @@ class SetFKIK():
             self.IK_Vis = self.IK_Vis + '.visibility'
 
 
-    def Build(self):
+    def BuildConstraint(self):
         """
-        FK/IK 스위치 시스템을 구축합니다.
-        'blendColors' 노드를 사용하여 조인트의 부모 제약 가중치와 가시성을 제어하며,
-        'Scale_Bool'이 True인 경우 스케일 블렌딩을 추가로 설정합니다.
+        메인 FK/IK blend, parentConstraint, visibility 연결을 생성합니다.
+
+        Returns:
+            str or None: 생성된 메인 blendColors 노드입니다.
         """
         if self.Num_Bool == True: # 조인트 목록의 유효성 검사 통과 시
             # 메인 블렌드 컬러 노드를 생성하여 FK/IK 전환을 제어합니다.
-            BC = cmds.createNode('blendColors' , n = '{}_FKIK_BC' .format(self.item))
+            blendName = self._nodeName(self.item, "fkik", "blendColors")
+            BC = cmds.createNode('blendColors' , n = blendName)
             # color1과 color2의 RGB 값을 0으로 초기화합니다.
             Clean1 = [ cmds.setAttr(BC + '.color1{}' .format(x), 0)   for x in   self.RGB ]
             Clean2 = [ cmds.setAttr(BC + '.color2{}'.format(x), 0) for x in self.RGB]
@@ -104,14 +156,37 @@ class SetFKIK():
             cmds.setAttr(self.Switch, self.Min) # 스위치 속성 값을 기본값(최소값)으로 다시 설정
 
             # 각 FK/IK 조인트 쌍에 대해 parentConstraint를 생성하고 블렌딩을 연결합니다.
+            animCurves = cmds.listConnections(
+                BC + '.blender',
+                d = False,
+                s = True,
+                type = 'animCurve'
+            ) or []
+            if animCurves:
+                animCurveType = cmds.nodeType(animCurves[0])
+                cmds.rename(
+                    animCurves[0],
+                    self._nodeName(self.item, "fkik", animCurveType)
+                )
+
             for x in range(len(self.FKIK_lst)):
                 # FK 조인트와 IK 조인트를 최종 FK/IK 조인트에 부모 제약합니다.
-                CP = cmds.parentConstraint(self.FK_lst[x] , self.IK_lst[x] , self.FKIK_lst[x] ,mo =1)[0]
+                parentConstraintName = self._nodeName(
+                    self.FKIK_lst[x],
+                    "fkik",
+                    "parentConstraint"
+                )
+                CP = cmds.parentConstraint(
+                    self.FK_lst[x],
+                    self.IK_lst[x],
+                    self.FKIK_lst[x],
+                    mo = True,
+                    n = parentConstraintName
+                )[0]
 
                 # blendColors 노드의 출력을 parentConstraint의 가중치에 연결합니다.
                 # outputR (FK)을 FK 조인트의 가중치에, outputG (IK)를 IK 조인트의 가중치에 연결합니다.
-                cmds.connectAttr(BC + '.outputR' , CP + '.{}W0' .format(self.FK_lst[x]),f=1)
-                cmds.connectAttr(BC + '.outputG', CP + '.{}W1'.format(self.IK_lst[x]),f =1)
+                self._connectConstraintWeights(CP, "parentConstraint", BC)
 
 
             # 가시성 제어 대상이 설정된 경우 가시성 블렌딩을 연결합니다.
@@ -120,42 +195,96 @@ class SetFKIK():
                 cmds.connectAttr(BC + '.outputG', self.IK_Vis, f=1) # IK 가시성 연결
 
 
-            # 스케일 블렌딩이 활성화된 경우 스케일 블렌딩을 설정합니다.
-            if self.Scale_Bool == True:
-                # 메인 blendColors 노드에 연결된 animCurve 노드를 찾습니다.
-                SD = cmds.listConnections(BC , d =0 , s =1 , type='animCurve')[0]
+            self.BlendNode = BC
+            return BC
 
-                # 각 조인트에 대해 스케일 블렌딩 노드를 생성합니다.
-                for x in range(0,len(self.FKIK_lst)):
-                    BC_Scale = cmds.createNode('blendColors' , n = '{}_FKIK_BC' .format(self.FKIK_lst[x]))
-                    # 스케일 블렌드 컬러 노드의 color1과 color2의 RGB 값을 0으로 초기화합니다.
-                    Clean1 = [cmds.setAttr(BC_Scale + '.color1{}'.format(a), 0) for a in self.RGB]
-                    Clean2 = [cmds.setAttr(BC_Scale + '.color2{}'.format(a), 0) for a in self.RGB]
+        return None
 
-                    # 메인 animCurve의 출력을 스케일 블렌드 컬러 노드의 blender에 연결합니다.
-                    cmds.connectAttr(SD + '.output', BC_Scale + '.blender',f =1)
-                    for y in range(0, len(self.Axis)):
-                        # IK 조인트의 스케일 출력을 color1에 연결합니다.
-                        cmds.connectAttr( self.IK_lst[x] + '.scale' + self.Axis[y] , BC_Scale + '.color1' + self.RGB[y], f=1)
-                        # FK 조인트의 스케일 출력을 color2에 연결합니다.
-                        cmds.connectAttr( self.FK_lst[x] + '.scale' + self.Axis[y], BC_Scale + '.color2' + self.RGB[y], f=1)
+    def BuildScaleBlend(self, blendNode = None):
+        """FK/IK scale을 blendColors를 통해 최종 joint에 연결합니다."""
+        if self.Num_Bool != True or self.Scale_Bool != True:
+            return []
 
-                        # 스케일 블렌드 컬러 노드의 출력을 최종 FK/IK 조인트의 스케일에 연결합니다.
-                        cmds.connectAttr(BC_Scale + '.output' + self.RGB[y] ,self.FKIK_lst[x] + '.scale' + self.Axis[y] ,f =1 )
+        if blendNode is None:
+            blendNode = getattr(self, "BlendNode", None)
+
+        # 다른 시점에 BuildScaleBlend()만 호출해도 기존 메인 노드를 찾습니다.
+        if not blendNode:
+            blendName = self._nodeName(self.item, "fkik", "blendColors")
+            if cmds.objExists(blendName):
+                blendNode = blendName
+
+        if not blendNode or not cmds.objExists(blendNode):
+            raise ValueError(
+                "Main FK/IK blendColors node does not exist. "
+                "Run BuildConstraint() first."
+            )
+
+        scaleBlendNodes = []
+
+        # IK scale은 color1, FK scale은 color2에 연결합니다.
+        # 메인 FK/IK blend 값으로 두 scale을 전환한 뒤 FKIK joint에 전달합니다.
+        for x in range(len(self.FKIK_lst)):
+            scaleBlendName = self._nodeName(
+                self.FKIK_lst[x],
+                "fkik_scale",
+                "blendColors"
+            )
+            scaleBlend = cmds.createNode(
+                "blendColors",
+                n = scaleBlendName
+            )
+            scaleBlendNodes.append(scaleBlend)
+
+            cmds.connectAttr(
+                blendNode + ".blender",
+                scaleBlend + ".blender",
+                f = True
+            )
+
+            for axis, color in zip(self.Axis, self.RGB):
+                cmds.connectAttr(
+                    self.IK_lst[x] + ".scale" + axis,
+                    scaleBlend + ".color1" + color,
+                    f = True
+                )
+                cmds.connectAttr(
+                    self.FK_lst[x] + ".scale" + axis,
+                    scaleBlend + ".color2" + color,
+                    f = True
+                )
+                cmds.connectAttr(
+                    scaleBlend + ".output" + color,
+                    self.FKIK_lst[x] + ".scale" + axis,
+                    f = True
+                )
+
+        return scaleBlendNodes
+
+    def Build(self):
+        """Constraint와 scale blend를 순서대로 모두 생성합니다."""
+        blendNode = self.BuildConstraint()
+
+        if blendNode and self.Scale_Bool == True:
+            self.BuildScaleBlend(blendNode)
+
+        return blendNode
 
 
 
 
 
-cmds.select("L_Hip_FK_Jnt" , hierarchy=1)
+ax = "RF"
+
+cmds.select("{}_hip_fk_JNT".format(ax) , hierarchy=1)
 FKs = cmds.ls(sl =1 , type = "joint")
 cmds.select(cl =1)
-cmds.select("L_Hip_IK_Jnt" , hierarchy=1)
+cmds.select("{}_hip_ik_JNT".format(ax) , hierarchy=1)
 Iks = cmds.ls(sl =1 , type = "joint")
 cmds.select(cl =1)
-cmds.select("L_Hip_FKIK_Jnt" , hierarchy=1)
+cmds.select("{}_hip_fkik_JNT".format(ax) , hierarchy=1)
 FKIks = cmds.ls(sl =1 , type = "joint")
-FKIK = SetFKIK("L_Leg_FKIK_Ctrl" , "FKIK_Blend")
+FKIK = SetFKIK("{}_hip_fkik_JNT".format(ax) , "fkikBlend")
 FKIK.Jnt_Array(FKs , Iks , FKIks)
-FKIK.Vis_Array("L_Hip_FK_Setting" , "L_Hip_IK_Setting")
+FKIK.Vis_Array("{}_hip_fk_GRP".format(ax) , "{}_hip_ik_GRP".format(ax))
 FKIK.Build()

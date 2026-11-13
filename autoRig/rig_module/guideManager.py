@@ -5,8 +5,8 @@ import maya.OpenMaya as om
 import  os,copy ,json , re
 
 
-from autoRig_config import AUTO_RIG_ROOT, GUIDE_RIGS_PATH
-from tools import controlAttribute , controlObject , naming , createObject , match , grouping
+from autoRig.autoRig_config import AUTO_RIG_ROOT, GUIDE_RIGS_PATH
+from autoRig.tools import controlAttribute, controlObject, naming, createObject, match, grouping
 #--------------------------------------------------------------------------
 
 #rootPoint : space
@@ -2618,6 +2618,13 @@ class guideJointManager():
                 })
 
             curve_joint_data.append({
+                "item_name": part,
+                "num": self._format_number(insert_count + 2, padding),
+                "parameter": 0.99,
+                "orient_node": None
+            })
+
+            curve_joint_data.append({
                 "item_name": end_part,
                 "num": "",
                 "parameter": 1.0,
@@ -2669,9 +2676,20 @@ class guideJointManager():
                     point_matrix_name
                 )
 
+                orient_curve = None
+
                 if orient_node is None:
+                    # 일반 세그먼트 조인트는 현재 커브 방향을 사용한다.
+                    orient_curve = curve
+
+                elif segment_index < len(segment_data) - 1:
+                    # knee처럼 다음 구간이 있는 경계 조인트는
+                    # 다음 커브의 시작 방향을 사용한다.
+                    orient_curve = segment_data[segment_index + 1]["curve"]
+
+                if orient_curve is not None:
                     leg_joint_builder.define_tangent_planData(
-                        curve,
+                        orient_curve,
                         aim_data["aim"],
                         aim_data["u"],
                         aim_data["wu"],
@@ -2679,6 +2697,8 @@ class guideJointManager():
                         "objectrotation"
                     )
                 else:
+                    # ankle처럼 마지막 구간의 끝 조인트만
+                    # 해당 로케이터의 방향을 사용한다.
                     leg_joint_builder.define_orient_planData(orient_node)
 
                 leg_joint_builder.define_index_planData(build_index)
