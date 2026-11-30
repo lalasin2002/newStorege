@@ -7,10 +7,125 @@ DefaultVersion = 2020
 UiName = "StandOuterTool.ui"
 
 
-# 플러그인 로딩 스킵
+# userSetup.py만 차단한다. 외부 렌더러가 등록되는 Maya 모듈/플러그인
+# 경로까지 지우면 해당 렌더러를 사용하는 씬을 열 수 없다.
 os.environ["MAYA_SKIP_USERSETUP_PY"] = "1"
 os.environ["MAYA_NO_STANDALONE_MSG"] = "1"
-os.environ["MAYA_MODULE_PATH"] = ""
+
+
+def _prepend_environment_path(variable_name, path):
+    """Prepend an existing directory to a Maya/Windows path variable once."""
+    if not path or not os.path.isdir(path):
+        return
+
+    path = os.path.normpath(path)
+    current_value = os.environ.get(variable_name, "")
+    current_paths = [item for item in current_value.split(os.pathsep) if item]
+    normalized_path = os.path.normcase(path)
+    normalized_current = [
+        os.path.normcase(os.path.normpath(item)) for item in current_paths
+    ]
+    if normalized_path not in normalized_current:
+        current_paths.insert(0, path)
+        os.environ[variable_name] = os.pathsep.join(current_paths)
+
+
+def _maya_env_redshift_root(maya_version):
+    """Read only REDSHIFT_COREDATAPATH from the version-specific Maya.env."""
+    maya_app_dir = os.environ.get("MAYA_APP_DIR")
+    if not maya_app_dir:
+        user_profile = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+        maya_app_dir = os.path.join(user_profile, "Documents", "maya")
+
+    maya_env_path = os.path.join(maya_app_dir, str(maya_version), "Maya.env")
+    if not os.path.isfile(maya_env_path):
+        return None
+
+    try:
+        with io.open(maya_env_path, "r", encoding="utf-8-sig", errors="replace") as stream:
+            for line in stream:
+                match = re.match(
+                    r"^\s*REDSHIFT_COREDATAPATH\s*=\s*(.*?)\s*$",
+                    line,
+                    re.IGNORECASE,
+                )
+                if match:
+                    return os.path.expandvars(match.group(1).strip().strip('"'))
+    except Exception:
+        return None
+    return None
+
+
+def configure_redshift_environment(maya_version):
+    """Restore Redshift paths when Maya.env/module discovery is unavailable."""
+    candidates = []
+    configured_root = os.environ.get("REDSHIFT_COREDATAPATH")
+    maya_env_root = _maya_env_redshift_root(maya_version)
+    if configured_root:
+        candidates.append(configured_root)
+    if maya_env_root:
+        candidates.append(maya_env_root)
+
+    program_data = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
+    candidates.append(os.path.join(program_data, "Redshift"))
+    try:
+        versioned_roots = [
+            os.path.join(program_data, name)
+            for name in os.listdir(program_data)
+            if name.lower().startswith("redshift_")
+        ]
+        versioned_roots.sort(reverse=True)
+        candidates.extend(versioned_roots)
+    except Exception:
+        pass
+
+    checked = set()
+    maya_version_text = str(maya_version)
+    for root in candidates:
+        if not root:
+            continue
+        root = os.path.abspath(os.path.expandvars(root))
+        root_key = os.path.normcase(os.path.normpath(root))
+        if root_key in checked:
+            continue
+        checked.add(root_key)
+
+        plugin_path = os.path.join(
+            root, "Plugins", "Maya", maya_version_text, "nt-x86-64"
+        )
+        plugin_file = os.path.join(plugin_path, "redshift4maya.mll")
+        if not os.path.isfile(plugin_file):
+            continue
+
+        common_path = os.path.join(root, "Plugins", "Maya", "Common")
+        scripts_path = os.path.join(common_path, "scripts")
+        os.environ["REDSHIFT_COREDATAPATH"] = root
+        os.environ["REDSHIFT_PLUG_IN_PATH"] = plugin_path
+        os.environ["REDSHIFT_MAYAEXTENSIONSPATH"] = os.path.join(
+            plugin_path, "extensions"
+        )
+        os.environ.setdefault(
+            "REDSHIFT_PROCEDURALSPATH", os.path.join(root, "Procedurals")
+        )
+
+        _prepend_environment_path("MAYA_PLUG_IN_PATH", plugin_path)
+        _prepend_environment_path("MAYA_SCRIPT_PATH", scripts_path)
+        _prepend_environment_path("PYTHONPATH", scripts_path)
+        _prepend_environment_path("XBMLANGPATH", os.path.join(common_path, "icons"))
+        _prepend_environment_path(
+            "MAYA_RENDER_DESC_PATH", os.path.join(common_path, "rendererDesc")
+        )
+        _prepend_environment_path(
+            "MAYA_CUSTOM_TEMPLATE_PATH", os.path.join(scripts_path, "NETemplates")
+        )
+        print(">> [정보] Redshift 플러그인 경로 준비: {}".format(plugin_path))
+        return plugin_path
+
+    print(
+        ">> [정보] Maya {}용 Redshift 플러그인을 찾지 못했습니다. "
+        "Redshift 씬이 아니면 무시해도 됩니다.".format(maya_version_text)
+    )
+    return None
 
 if sys.version_info[0] < 3:
     text_type = unicode
@@ -33,6 +148,8 @@ if version:
 else:
     version = DefaultVersion
     print (r">> [마야 버젼] : 버젼을 확인할수 없어 , 기본값 "+ "({})" .format(DefaultVersion) + r"로 지정 ")
+
+redshift_plugin_path = configure_redshift_environment(version)
 
 
 
@@ -235,6 +352,54 @@ def normalized_scene_path(path):
     if not path:
         return ""
     return os.path.normcase(os.path.abspath(os.path.normpath(path)))
+
+
+def scene_mentions_plugin(path, plugin_name, scan_limit=16 * 1024 * 1024):
+    """Check the early scene data for a required plug-in name (.ma or .mb)."""
+    needle = plugin_name.lower().encode("ascii")
+    overlap = b""
+    bytes_read = 0
+    try:
+        with open(path, "rb") as stream:
+            while bytes_read < scan_limit:
+                chunk = stream.read(min(1024 * 1024, scan_limit - bytes_read))
+                if not chunk:
+                    break
+                bytes_read += len(chunk)
+                data = overlap + chunk.lower()
+                if needle in data:
+                    return True
+                overlap = data[-len(needle):]
+    except Exception:
+        # 사전 검사를 못 해도 Maya의 일반 씬 오픈은 계속 시도한다.
+        return False
+    return False
+
+
+def prepare_scene_plugins(path):
+    """Load Redshift before Maya parses a scene that explicitly requires it."""
+    plugin_name = "redshift4maya"
+    if not scene_mentions_plugin(path, plugin_name):
+        return
+
+    try:
+        if not cmds.pluginInfo(plugin_name, q=True, loaded=True):
+            # Maya/PySide 초기화 전 Redshift bin을 PATH 앞쪽에 넣으면 특히
+            # Maya 2022에서 Qt DLL 충돌이 날 수 있으므로 실제 로드 직전에만 추가한다.
+            redshift_root = os.environ.get("REDSHIFT_COREDATAPATH")
+            if redshift_root:
+                _prepend_environment_path("PATH", os.path.join(redshift_root, "bin"))
+            cmds.loadPlugin(plugin_name, quiet=True)
+            print(">> [정보] Redshift 플러그인 로드 완료")
+    except Exception as exc:
+        current_plugin_path = os.environ.get("MAYA_PLUG_IN_PATH", "(비어 있음)")
+        raise RuntimeError(
+            u"씬이 redshift4maya를 요구하지만 플러그인을 로드할 수 없습니다. "
+            u"Maya {}용 Redshift 설치와 Maya.env를 확인하십시오. "
+            u"현재 MAYA_PLUG_IN_PATH: {} / 원인: {}".format(
+                version, current_plugin_path, exc
+            )
+        )
 
 
 def backup_UI_Config():
@@ -957,6 +1122,7 @@ class DesignerUI(QtWidgets.QDialog):
 
                         # 이전 파일이 남아 있지 않도록 빈 씬에서 오픈을 시작한다.
                         cmds.file(new=True, force=True)
+                        prepare_scene_plugins(path)
                         cmds.file(path , open = True , force = True , prompt=False , executeScriptNodes=False,loadReferenceDepth='none')
 
                         opened_path = cmds.file(q=True, sceneName=True) or ""

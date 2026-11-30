@@ -17,7 +17,7 @@ class bendManager():
         """작업 계획에 사용할 기본 데이터 구조를 초기화한다.
 
         관절별 축, 길이, POCI, Stretch 및 Volume 노드 이름을 저장할
-        ``workPlan``과 관절 등록 순서를 보존하는 ``workJoints``를 만든다.
+        ``work_plan``과 관절 등록 순서를 보존하는 ``work_joints``를 만든다.
         이 단계에서는 Maya 노드를 생성하거나 씬을 변경하지 않는다.
         """
         try:
@@ -27,78 +27,78 @@ class bendManager():
 
         self.axis = ["X" , "Y" , "Z"]
         self.data = {}
-        self.workPlan = {
+        self.work_plan = {
             "joints" : {},
             "curve" : None,
-            "scaleDefault" : None,
-            "ikhandleData" : None , 
+            "scale_default" : None,
+            "ik_handle_data" : None , 
             
-            "attrTarget" : None,
-            "stretchSwitchAttr" : {
+            "attr_target" : None,
+            "stretch_switch_attr" : {
                 "object" : None,
-                "attrName" : None,
+                "attr_name" : None,
                 "min" : None,
                 "max" :  None,
-                "nodeName" : None
+                "node_name" : None
                 
             },
-            "volumeSwitchAttr" : {
+            "volume_switch_attr" : {
                 "object" : None,
-                "attrName" : None,
+                "attr_name" : None,
                 "min" : None,
                 "max" :  None,
-                "nodeName" : None
+                "node_name" : None
                 
             },
-            "volumeOffsetAttr" : {
+            "volume_offset_attr" : {
                 "object" : None,
-                "attrName" : None,
+                "attr_name" : None,
                 "min" : None,
                 "max" :  None
         
             },
         }
-        self.detailPlan = {
-            "primaryAxis" : None,
-            "otherAxis" : [],
-            "defaultLength" : None,
-            "minusValue" : None,
-            "distanceNode" : None,
-            "scalingNode" : None,
-            "ratioNode" : None,
-            "pointOnCurveinfo" : None,
+        self.detail_plan = {
+            "primary_axis" : None,
+            "other_axis" : [],
+            "default_length" : None,
+            "minus_value" : None,
+            "distance_node" : None,
+            "scaling_node" : None,
+            "ratio_node" : None,
+            "point_on_curve_info" : None,
             "parameter" : None,
-            "stretchSwitchNode" : None,
-            "stretchOutputNode" : None,
-            "volumeSwitchNode" : None,
-            "volumeDivideNode" : None,
-            "volumePowerNode" : None,
-            "volumeOutputNode" : None
+            "stretch_switch_node" : None,
+            "stretch_output_node" : None,
+            "volume_switch_node" : None,
+            "volume_divide_node" : None,
+            "volume_power_node" : None,
+            "volume_output_node" : None
         }
-        self.detail_ik_Plan = {
+        self.detail_ik_plan = {
             "ik_name" : None,
             "ik_type" : None,
             "start_joint" : None,
             "end_joint" : None , 
             "twist_enable" : False,
-            "world_upType" : None,
+            "world_up_type" : None,
             "forward_axis" : None,
-            "upAxis" : None,
+            "up_axis" : None,
             "up_vector1" : None,
             "up_vector2" : None,
-            "world_upObject1" : None,
-            "world_upObject2" : None
+            "world_up_object1" : None,
+            "world_up_object2" : None
             #"efc_data" : None
 
 
         }
 
 
-        self.workJoints = []
+        self.work_joints = []
         self.curve = None
-        self.scaleDefault = None
+        self.scale_default = None
 
-    def defineCurve(self , curve):
+    def define_curve(self , curve):
         """Bend 계산에 사용할 NURBS 커브를 등록한다.
 
         Args:
@@ -112,15 +112,15 @@ class bendManager():
 
         등록된 Shape은 POCI 생성과 최근접 파라미터 계산에 사용된다.
         """
-        if self._defineShape(curve) is None:
-            raise ValueError(u"> bendManager.defineCurve : {} 는 존재하지 않거나 curve가 아닙니다.")
-        shape = self._defineShape(curve)
-        self.workPlan["curve"] = shape
+        if self._define_shape(curve) is None:
+            raise ValueError(u"> bendManager.define_curve : {} 는 존재하지 않거나 curve가 아닙니다.")
+        shape = self._define_shape(curve)
+        self.work_plan["curve"] = shape
 
         return shape
         
 
-    def defineJoint(self , joint):
+    def define_joint(self , joint):
         """Bend 작업 대상 Joint를 순서대로 등록한다.
 
         Args:
@@ -132,15 +132,15 @@ class bendManager():
         같은 Joint를 다시 전달해도 중복으로 추가하지 않는다. 이 순서는
         인접한 POCI 사이의 Distance 노드를 만들 때 체인 순서로 사용된다.
         """
-        self._jointRaise(joint , "defineJoint" ,False)
-        self.workPlan["joints"].update({joint : self.detailPlan.copy()})
+        self._joint_raise(joint , "define_joint" ,False)
+        self.work_plan["joints"].update({joint : self.detail_plan.copy()})
 
-        if joint not in self.workJoints:
-            self.workJoints.append(joint)
+        if joint not in self.work_joints:
+            self.work_joints.append(joint)
 
-        return list(self.workJoints)
+        return list(self.work_joints)
 
-    def setIkHandle(self , names , start_joint , end_joint ,  type = None):
+    def set_ik_handle(self , names , start_joint , end_joint ,  type = None):
         """IK Handle 생성에 필요한 이름, Joint 체인과 Solver를 등록한다.
 
         Args:
@@ -150,15 +150,15 @@ class bendManager():
             type (str, optional): ikRPsolver, ikSCsolver 또는 ikSplineSolver.
                 생략하거나 지원하지 않는 값이면 ikSplineSolver를 사용한다.
 
-        시작과 종료 Joint는 ``defineJoint``로 먼저 등록되어 있어야 하며,
-        검증된 설정은 ``workPlan['ikhandleData']``에 저장된다.
+        시작과 종료 Joint는 ``define_joint``로 먼저 등록되어 있어야 하며,
+        검증된 설정은 ``work_plan['ik_handle_data']``에 저장된다.
         """
-        methodName = "setIkHandle"
-        self._existObjectRaise(names , methodName , False , True)
-        self._jointRaise(start_joint , methodName , True )
-        self._jointRaise(end_joint , methodName , True )
+        method_name = "set_ik_handle"
+        self._exist_object_raise(names , method_name , False , True)
+        self._joint_raise(start_joint , method_name , True )
+        self._joint_raise(end_joint , method_name , True )
         if type:
-            self._existObjectRaise(type , methodName, False , True)
+            self._exist_object_raise(type , method_name, False , True)
 
         start_long = cmds.ls(start_joint,long=True)[0]
         end_long = cmds.ls( end_joint, long=True)[0]
@@ -166,43 +166,43 @@ class bendManager():
         descendants = cmds.listRelatives(start_long, allDescendents=True, type="joint", fullPath=True) or []
 
         if end_long not in descendants:
-            raise ValueError(u"> bendManager.{} : {}는 {}의 하위 조인트가 아닙니다.".format(methodName,end_joint,start_joint))
+            raise ValueError(u"> bendManager.{} : {}는 {}의 하위 조인트가 아닙니다.".format(method_name,end_joint,start_joint))
         
-        ikType = [ "ikRPsolver", "ikSCsolver" , "ikSplineSolver"]
-        check_type = True if type in ikType else False
+        ik_type = [ "ikRPsolver", "ikSCsolver" , "ikSplineSolver"]
+        check_type = True if type in ik_type else False
         if check_type is False:
             type = "ikSplineSolver"
 
-        data = self.detail_ik_Plan.copy()
+        data = self.detail_ik_plan.copy()
         data["ik_name"] = names
         data["ik_type"] = type
         data["start_joint"] = start_joint
         data["end_joint"] = end_joint
 
 
-        self.workPlan["ikhandleData"] = data
+        self.work_plan["ik_handle_data"] = data
 
 
-    def setIkHandle_twistAxis(self , forward_axis , upAxis , world_type , enable = True ):
+    def set_ik_handle_twist_axis(self , forward_axis , up_axis , world_type , enable = True ):
         """Spline IK의 Advanced Twist 축과 World Up 방식을 등록한다.
 
         Args:
             forward_axis (str or int): IK 체인의 진행 축. 문자열 별칭 또는 0~5.
-            upAxis (str or int): IK Handle의 Up 축. 문자열 별칭 또는 0~8.
+            up_axis (str or int): IK Handle의 Up 축. 문자열 별칭 또는 0~8.
             world_type (str or int): World Up 방식의 이름 또는 0~7.
             enable (bool): Advanced Twist 사용 여부.
 
-        ``setIkHandle``을 먼저 실행해야 하며, Maya IK Handle 속성에 사용할
-        enum 번호로 변환한 뒤 ``workPlan['ikhandleData']``에 저장한다.
+        ``set_ik_handle``을 먼저 실행해야 하며, Maya IK Handle 속성에 사용할
+        enum 번호로 변환한 뒤 ``work_plan['ik_handle_data']``에 저장한다.
         """
-        methodName = "setIkHandle_twistAxis"
-        ik_data = self.workPlan.get("ikhandleData")
+        method_name = "set_ik_handle_twist_axis"
+        ik_data = self.work_plan.get("ik_handle_data")
 
 
         if not ik_data or not ik_data.get("ik_name"):
-            raise ValueError(u"> bendManager.{} : 작업계획에 ikhandleData 지정되어있지않습니다. setIkHandle 메서드를 먼저 실행해주십시오" .format(methodName))
+            raise ValueError(u"> bendManager.{} : 작업계획에 ik_handle_data 지정되어있지않습니다. set_ik_handle 메서드를 먼저 실행해주십시오" .format(method_name))
 
-        forward_axisTypes = {
+        forward_axis_types = {
             0 : ("positiveX" , "PositiveX" , "+X", "X" , "+x" , "x"),
             1 : ("negativeX" , "NegativeX" , "-X" , "-x"),
             2 : ("positiveY" , "PositiveY" , "Y" , "+Y" , "y" , "+y"),
@@ -211,7 +211,7 @@ class bendManager():
             5 : ("negativeZ" , "NegativeZ" , "-Z" , "-z")
         }
         
-        up_axisTypes = {
+        up_axis_types = {
             0 : ("positiveY" , "PositiveY"),
             1 : ("negativeY" , "NegativeY"),
             2 : ("closestY" , "ClosestY"),
@@ -233,370 +233,370 @@ class bendManager():
             7 : "Relative"
         }
 
-        setForwardAxis = None
-        setUpAxis = None
-        setWorldAxis = None
+        set_forward_axis = None
+        set_up_axis = None
+        set_world_axis = None
 
         if not isinstance(enable , bool):
-            raise ValueError(u"> bendManager.{} : enable 입력에는 True , False 인 bool 자료형 이어야합니다.".format(methodName))
+            raise ValueError(u"> bendManager.{} : enable 입력에는 True , False 인 bool 자료형 이어야합니다.".format(method_name))
 
         if not isinstance(forward_axis , (self.string_type , int)):
-            raise ValueError (u"> bendManager.{} : forward_axis 입력에는 int , str 타입만 가능합니다. \n ex) {}" .format(methodName ,pprint.pformat(forward_axisTypes , width= 80)) )
-        if not isinstance(upAxis , (self.string_type , int )):
-            raise ValueError (u"> bendManager.{} : upAxis 입력에는 int , str 타입만 가능합니다. \n ex) {}" .format(methodName ,pprint.pformat(up_axisTypes , width= 80)) )
+            raise ValueError (u"> bendManager.{} : forward_axis 입력에는 int , str 타입만 가능합니다. \n ex) {}" .format(method_name ,pprint.pformat(forward_axis_types , width= 80)) )
+        if not isinstance(up_axis , (self.string_type , int )):
+            raise ValueError (u"> bendManager.{} : up_axis 입력에는 int , str 타입만 가능합니다. \n ex) {}" .format(method_name ,pprint.pformat(up_axis_types , width= 80)) )
         if not isinstance( world_type , (self.string_type , int)):
-            raise ValueError (u"> bendManager.{} : world_type 입력에는 int , str 타입만 가능합니다. \n ex) {}" .format(methodName  ,pprint.pformat(world_types , width= 80)) )
+            raise ValueError (u"> bendManager.{} : world_type 입력에는 int , str 타입만 가능합니다. \n ex) {}" .format(method_name  ,pprint.pformat(world_types , width= 80)) )
 
         if isinstance(forward_axis , bool):
-            raise ValueError(u"> bendManager.{} : forward_axis 는 bool 자료형을 사용할수 없습니다.".format(methodName))
-        if isinstance(upAxis , bool):
-            raise ValueError(u"> bendManager.{} : upAxis 는 bool 자료형을 사용할수 없습니다.".format(methodName))
+            raise ValueError(u"> bendManager.{} : forward_axis 는 bool 자료형을 사용할수 없습니다.".format(method_name))
+        if isinstance(up_axis , bool):
+            raise ValueError(u"> bendManager.{} : up_axis 는 bool 자료형을 사용할수 없습니다.".format(method_name))
         if isinstance(world_type , bool):
-            raise ValueError(u"> bendManager.{} : world_type 는 bool 자료형을 사용할수 없습니다.".format(methodName))
+            raise ValueError(u"> bendManager.{} : world_type 는 bool 자료형을 사용할수 없습니다.".format(method_name))
 
         if isinstance(forward_axis , self.string_type ):
-            for num , data in forward_axisTypes.items():
+            for num , data in forward_axis_types.items():
                 if forward_axis  in data:
-                    setForwardAxis = num
+                    set_forward_axis = num
                     break
-            if setForwardAxis is None:
-                raise ValueError(u"> bendManager.{} : 유효하지 않은 forward_axis 입니다. {}" .format(methodName , forward_axis))
+            if set_forward_axis is None:
+                raise ValueError(u"> bendManager.{} : 유효하지 않은 forward_axis 입니다. {}" .format(method_name , forward_axis))
         elif isinstance(forward_axis , int ):
-            if forward_axis not in forward_axisTypes:
-                raise ValueError(u"> bendManager.{} : forward_axis 정수 범위는 0~5입니다 {}" .format(methodName , forward_axis))
-            setForwardAxis = forward_axis
+            if forward_axis not in forward_axis_types:
+                raise ValueError(u"> bendManager.{} : forward_axis 정수 범위는 0~5입니다 {}" .format(method_name , forward_axis))
+            set_forward_axis = forward_axis
 
 
-        if isinstance(upAxis , self.string_type ):
-            for num , data in up_axisTypes.items():
-                if upAxis in data:
-                    setUpAxis = num
+        if isinstance(up_axis , self.string_type ):
+            for num , data in up_axis_types.items():
+                if up_axis in data:
+                    set_up_axis = num
                     break
-            if setUpAxis is None:
-                raise ValueError(u"> bendManager.{} : 유효하지 않은 upAxis 입니다. {}" .format(methodName , upAxis))
+            if set_up_axis is None:
+                raise ValueError(u"> bendManager.{} : 유효하지 않은 up_axis 입니다. {}" .format(method_name , up_axis))
             
-        elif isinstance(upAxis , int):
-            if upAxis not in  up_axisTypes:
-                raise ValueError(u"> bendManager.{} : upAxis 정수 범위는 0~8입니다 {}" .format(methodName , upAxis))
-            setUpAxis = upAxis
+        elif isinstance(up_axis , int):
+            if up_axis not in  up_axis_types:
+                raise ValueError(u"> bendManager.{} : up_axis 정수 범위는 0~8입니다 {}" .format(method_name , up_axis))
+            set_up_axis = up_axis
         
         if isinstance(world_type , self.string_type ):
             for num , data in world_types.items():
                 if world_type ==  data:
-                    setWorldAxis = num
+                    set_world_axis = num
                     break
-            if setWorldAxis is None:
-                raise ValueError(u"> bendManager.{} : 유효하지 않은 world_type 입니다. {}" .format(methodName , world_type))
+            if set_world_axis is None:
+                raise ValueError(u"> bendManager.{} : 유효하지 않은 world_type 입니다. {}" .format(method_name , world_type))
             
         elif isinstance(world_type  , int):
             if world_type not in world_types:
-                raise ValueError(u"> bendManager.{} : world_type 정수 범위는 0~7입니다 {}" .format(methodName , world_type))
-            setWorldAxis = world_type
+                raise ValueError(u"> bendManager.{} : world_type 정수 범위는 0~7입니다 {}" .format(method_name , world_type))
+            set_world_axis = world_type
             
 
         data = {
             "twist_enable" : enable,
-            "world_upType" : setWorldAxis,
-            "forward_axis" : setForwardAxis,
-            "upAxis" : setUpAxis
+            "world_up_type" : set_world_axis,
+            "forward_axis" : set_forward_axis,
+            "up_axis" : set_up_axis
         }
-        self.workPlan["ikhandleData"].update(data)
+        self.work_plan["ik_handle_data"].update(data)
 
 
 
 
-    def setIkHandle_twistVector(self , upVector1 , upVector2 , world_upObject1 = None , world_upObject2 = None):
+    def set_ik_handle_twist_vector(self , up_vector1 , up_vector2 , world_up_object1 = None , world_up_object2 = None):
         """Advanced Twist의 시작·종료 Up Vector와 World Up 객체를 등록한다.
 
         Args:
-            upVector1 (list or tuple): 시작 지점의 3개 축 Up Vector.
-            upVector2 (list or tuple): 종료 지점의 3개 축 Up Vector.
-            world_upObject1 (str, optional): 시작 World Up 기준 객체.
-            world_upObject2 (str, optional): 종료 World Up 기준 객체.
+            up_vector1 (list or tuple): 시작 지점의 3개 축 Up Vector.
+            up_vector2 (list or tuple): 종료 지점의 3개 축 Up Vector.
+            world_up_object1 (str, optional): 시작 World Up 기준 객체.
+            world_up_object2 (str, optional): 종료 World Up 기준 객체.
 
         World Up 타입 1~4는 첫 번째 객체가 필요하고, 타입 2와 4는 두 번째
         객체도 필요하다. 객체를 사용하지 않는 타입에서는 생략할 수 있다.
         """
-        methodName = "setIkHandle_twistVector"
+        method_name = "set_ik_handle_twist_vector"
 
-        ik_data = self.workPlan.get("ikhandleData")
+        ik_data = self.work_plan.get("ik_handle_data")
         if not ik_data or not ik_data.get("ik_name"):
-            raise ValueError(u"> bendManager.{} : setIkHandle 메서드를 먼저 실행해주십시오.".format(methodName))
+            raise ValueError(u"> bendManager.{} : set_ik_handle 메서드를 먼저 실행해주십시오.".format(method_name))
 
-        world_upType = ik_data.get("world_upType")
-        if world_upType is None:
-            raise ValueError(u"> bendManager.{} : setIkHandle_twistAxis 메서드를 먼저 실행해주십시오.".format(methodName))
+        world_up_type = ik_data.get("world_up_type")
+        if world_up_type is None:
+            raise ValueError(u"> bendManager.{} : set_ik_handle_twist_axis 메서드를 먼저 실행해주십시오.".format(method_name))
 
-        self._validate_vector(upVector1 ,methodName , "upVector1" )
-        self._validate_vector(upVector2 , methodName , "upVector2")
+        self._validate_vector(up_vector1 ,method_name , "up_vector1" )
+        self._validate_vector(up_vector2 , method_name , "up_vector2")
 
-        if world_upType in (1 , 2 , 3 , 4):
-            self._existObjectRaise(world_upObject1 ,methodName , True , True )
-        if world_upType in (2 , 4):
-            self._existObjectRaise(world_upObject2 ,methodName , True , True )
+        if world_up_type in (1 , 2 , 3 , 4):
+            self._exist_object_raise(world_up_object1 ,method_name , True , True )
+        if world_up_type in (2 , 4):
+            self._exist_object_raise(world_up_object2 ,method_name , True , True )
 
-        if isinstance(upVector1 ,list):
-            upVector1 = tuple(upVector1)
-        if isinstance(upVector2 , list):
-            upVector2 = tuple(upVector2)
+        if isinstance(up_vector1 ,list):
+            up_vector1 = tuple(up_vector1)
+        if isinstance(up_vector2 , list):
+            up_vector2 = tuple(up_vector2)
 
         data = {
-            "up_vector1" : upVector1,
-            "up_vector2" : upVector2,
-            "world_upObject1" : world_upObject1,
-            "world_upObject2" : world_upObject2,
+            "up_vector1" : up_vector1,
+            "up_vector2" : up_vector2,
+            "world_up_object1" : world_up_object1,
+            "world_up_object2" : world_up_object2,
         }
-        self.workPlan["ikhandleData"].update(data)
+        self.work_plan["ik_handle_data"].update(data)
 
 
 
 
     
-    def setStretchAttr(self , item , stretchAttr , nodeName , min = 0 , max = 10):
+    def set_stretch_attr(self , item , stretch_attr , node_name , min = 0 , max = 10):
         """Stretch On/Off 제어 속성과 setRange 노드 계획을 등록한다.
 
         Args:
             item (str): 사용자 속성을 추가할 Maya 노드.
-            stretchAttr (str): 생성하거나 갱신할 double 속성 이름.
-            nodeName (str): Stretch 값을 0~1로 변환할 setRange 노드 이름.
+            stretch_attr (str): 생성하거나 갱신할 double 속성 이름.
+            node_name (str): Stretch 값을 0~1로 변환할 setRange 노드 이름.
             min (float): 사용자 속성의 최솟값.
             max (float): 사용자 속성의 최댓값.
 
         속성은 즉시 Maya 노드에 추가되고, 노드 이름과 범위는 build 단계에서
-        사용할 ``workPlan['stretchSwitchAttr']``에 저장된다.
+        사용할 ``work_plan['stretch_switch_attr']``에 저장된다.
         """
-        self._existObjectRaise(nodeName ,"setStretchAttr" , False , True )
-        self._setCustomAttr(item ,stretchAttr ,"setStretchAttr" ,min , max , dictPaths = "stretchSwitchAttr" )
+        self._exist_object_raise(node_name ,"set_stretch_attr" , False , True )
+        self._set_custom_attr(item ,stretch_attr ,"set_stretch_attr" ,min , max , dict_paths = "stretch_switch_attr" )
         
-        self.workPlan["stretchSwitchAttr"]["nodeName"] = nodeName
+        self.work_plan["stretch_switch_attr"]["node_name"] = node_name
 
-    def setVolumeAttr(self , item , volumeAttr, nodeName , min =0 , max = 10):
+    def set_volume_attr(self , item , volume_attr, node_name , min =0 , max = 10):
         """Volume On/Off 제어 속성과 setRange 노드 계획을 등록한다.
 
         Args:
             item (str): 사용자 속성을 추가할 Maya 노드.
-            volumeAttr (str): 생성하거나 갱신할 double 속성 이름.
-            nodeName (str): Volume 값을 0~1로 변환할 setRange 노드 이름.
+            volume_attr (str): 생성하거나 갱신할 double 속성 이름.
+            node_name (str): Volume 값을 0~1로 변환할 setRange 노드 이름.
             min (float): 사용자 속성의 최솟값.
             max (float): 사용자 속성의 최댓값.
 
         생성된 정규화 값은 각 관절의 Volume blendColors.blender에 연결된다.
         """
-        self._existObjectRaise(nodeName ,"setVolumeAttr" , False , True )
-        self._setCustomAttr(item ,volumeAttr , "setStretchAttr",min , max , dictPaths = "volumeSwitchAttr" )
+        self._exist_object_raise(node_name ,"set_volume_attr" , False , True )
+        self._set_custom_attr(item ,volume_attr , "set_stretch_attr",min , max , dict_paths = "volume_switch_attr" )
 
-        self.workPlan["volumeSwitchAttr"]["nodeName"] = nodeName
+        self.work_plan["volume_switch_attr"]["node_name"] = node_name
 
-    def setVolumeOffsetAttr(self , item , volumeOffsetAttr ):
+    def set_volume_offset_attr(self , item , volume_offset_attr ):
         """계산된 Volume 값에 더할 사용자 Offset 속성을 등록한다.
 
         Args:
             item (str): Offset 속성을 추가할 Maya 노드.
-            volumeOffsetAttr (str): 생성하거나 갱신할 double 속성 이름.
+            volume_offset_attr (str): 생성하거나 갱신할 double 속성 이름.
 
         이 속성에는 최소/최대 제한을 두지 않으며, build 단계에서 최종
         addDoubleLinear.input2에 연결된다.
         """
-        self._setCustomAttr(item ,volumeOffsetAttr, "setVolumeOffsetAttr"  , None , None , dictPaths = "volumeOffsetAttr" )
+        self._set_custom_attr(item ,volume_offset_attr, "set_volume_offset_attr"  , None , None , dict_paths = "volume_offset_attr" )
 
 
 
-    def setJoint_axisPlan(self , joint , primaryAxis , otherAxis = None ):
+    def set_joint_axis_plan(self , joint , primary_axis , other_axis = None ):
         """등록된 Joint의 Primary 축과 Volume 적용 축을 지정한다.
 
         Args:
-            joint (str): ``defineJoint``로 먼저 등록한 Joint.
-            primaryAxis (str): 길이와 Stretch를 적용할 축. X, Y, Z 중 하나.
-            otherAxis (list or tuple, optional): Volume Scale을 적용할 축 목록.
+            joint (str): ``define_joint``로 먼저 등록한 Joint.
+            primary_axis (str): 길이와 Stretch를 적용할 축. X, Y, Z 중 하나.
+            other_axis (list or tuple, optional): Volume Scale을 적용할 축 목록.
                 생략하면 Primary 축을 제외한 두 축을 자동으로 사용한다.
 
         중복된 보조 축은 제거되며, Primary 축을 보조 축으로 지정할 수 없다.
-        아직 관절 계획이 없으면 ``detailPlan``을 복사해 새 계획을 만든다.
+        아직 관절 계획이 없으면 ``detail_plan``을 복사해 새 계획을 만든다.
         """
-        self._jointRaise(joint , "setJoint_axisPlan")
+        self._joint_raise(joint , "set_joint_axis_plan")
 
-        #for x in [primaryAxis , otherAxis]:
-        self._existObjectRaise( primaryAxis ,"setJoint_axisPlan" , False , True )
-        if not primaryAxis in self.axis:
-            raise ValueError (u"> bendManager.setJoint_axisPlan : {} 는 문자열 XYZ이 아닙니다." .format( primaryAxis))
+        #for x in [primary_axis , other_axis]:
+        self._exist_object_raise( primary_axis ,"set_joint_axis_plan" , False , True )
+        if not primary_axis in self.axis:
+            raise ValueError (u"> bendManager.set_joint_axis_plan : {} 는 문자열 XYZ이 아닙니다." .format( primary_axis))
 
-        exceptAxis = [x for x in self.axis if not x == primaryAxis]
-        set_otherAxis = []
+        except_axis = [x for x in self.axis if not x == primary_axis]
+        set_other_axis = []
 
-        if otherAxis is None:
-            set_otherAxis = list(exceptAxis)
+        if other_axis is None:
+            set_other_axis = list(except_axis)
         else:
-            if not isinstance(otherAxis, (list, tuple)):
+            if not isinstance(other_axis, (list, tuple)):
                 raise ValueError(
-                    u"> bendManager.setJoint_axisPlan : {} 는 list, tuple 이어야합니다.".format(otherAxis)
+                    u"> bendManager.set_joint_axis_plan : {} 는 list, tuple 이어야합니다.".format(other_axis)
                 )
 
-            set_otherAxis = []
+            set_other_axis = []
 
-            for x in otherAxis:
-                if not isinstance(x, self.string_type) or x not in exceptAxis:
+            for x in other_axis:
+                if not isinstance(x, self.string_type) or x not in except_axis:
                     raise ValueError(
-                        u"> bendManager.setJoint_axisPlan : {} 는 유효한 Other Axis가 아닙니다.".format(x)
+                        u"> bendManager.set_joint_axis_plan : {} 는 유효한 Other Axis가 아닙니다.".format(x)
                     )
-                if x not in set_otherAxis:
-                    set_otherAxis.append(x)
+                if x not in set_other_axis:
+                    set_other_axis.append(x)
 
     
-        detailPlan = {
-            "primaryAxis" : primaryAxis,
-            "otherAxis" : set_otherAxis,
+        detail_plan = {
+            "primary_axis" : primary_axis,
+            "other_axis" : set_other_axis,
         }
-        isJointData = self.workPlan["joints"].get( joint )
-        if isJointData:
-            self.workPlan["joints"][joint].update(detailPlan )
+        is_joint_data = self.work_plan["joints"].get( joint )
+        if is_joint_data:
+            self.work_plan["joints"][joint].update(detail_plan )
         else:
-            copyData = self.detailPlan.copy()
-            copyData.update(detailPlan)
+            copy_data = self.detail_plan.copy()
+            copy_data.update(detail_plan)
 
-            self.workPlan["joints"][joint] = copyData
+            self.work_plan["joints"][joint] = copy_data
 
 
-    def setJoint_lengthPlan(self , joint ,  roundRange = 5):
+    def set_joint_length_plan(self , joint ,  round_range = 5):
         """Joint의 현재 Translate를 기본 길이와 방향 부호로 저장한다.
 
         Args:
             joint (str): 축 계획이 설정된 등록 Joint.
-            roundRange (int): 기본 길이를 반올림할 소수 자릿수.
+            round_range (int): 기본 길이를 반올림할 소수 자릿수.
 
-        Primary 축의 Translate 절댓값은 ``defaultLength``에, 원래 방향은
-        1 또는 -1 값인 ``minusValue``에 저장한다. 씬의 Transform은 바꾸지 않는다.
+        Primary 축의 Translate 절댓값은 ``default_length``에, 원래 방향은
+        1 또는 -1 값인 ``minus_value``에 저장한다. 씬의 Transform은 바꾸지 않는다.
         """
-        self._jointRaise(joint , "setJoint_lengthPlan")
-        jointPlan = self.workPlan["joints"].get(joint)
+        self._joint_raise(joint , "set_joint_length_plan")
+        joint_plan = self.work_plan["joints"].get(joint)
 
 
-        if jointPlan is None:
-            raise ValueError(u"> bendManager.setJoint_lengthPlan : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(joint))
+        if joint_plan is None:
+            raise ValueError(u"> bendManager.set_joint_length_plan : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(joint))
 
-        isAxis = jointPlan.get("primaryAxis")
+        is_axis = joint_plan.get("primary_axis")
 
-        if isAxis is None:
-            raise ValueError( u"> bendManager.setJoint_lengthPlan : {} 는 primaryAxis가 지정되지않았습니다.".format(joint))
-        getValue = cmds.getAttr(joint + ".translate{}" .format( isAxis))
-        getMinus = self._getMinusAxis( getValue)
+        if is_axis is None:
+            raise ValueError( u"> bendManager.set_joint_length_plan : {} 는 primary_axis가 지정되지않았습니다.".format(joint))
+        get_value = cmds.getAttr(joint + ".translate{}" .format( is_axis))
+        get_minus = self._get_minus_axis( get_value)
 
-        self.workPlan["joints"][joint]["defaultLength"] = round(abs(getValue), roundRange)
-        self.workPlan["joints"][joint]["minusValue"] = getMinus
+        self.work_plan["joints"][joint]["default_length"] = round(abs(get_value), round_range)
+        self.work_plan["joints"][joint]["minus_value"] = get_minus
 
 
-    def setJoint_pointOnCurveinfoPlan(self , joint , nodeName ):
+    def set_joint_point_on_curve_info_plan(self , joint , node_name ):
         """Joint의 정규화 커브 파라미터와 POCI 노드 이름을 계획한다.
 
         Args:
             joint (str): 축 계획이 설정된 등록 Joint.
-            nodeName (str): build 단계에서 만들 pointOnCurveInfo 노드 이름.
+            node_name (str): build 단계에서 만들 pointOnCurveInfo 노드 이름.
 
         Joint의 월드 위치에서 커브의 최근접 지점을 구하고 파라미터를 0~1로
-        정규화하여 관절 계획에 저장한다. 커브는 ``defineCurve``로 먼저 등록한다.
+        정규화하여 관절 계획에 저장한다. 커브는 ``define_curve``로 먼저 등록한다.
         """
-        methodName = "setJoint_pointOnCurveinfoPlan"
-        self._jointRaise(joint , methodName)
-        self._existObjectRaise(nodeName , methodName , False , True)
-        jointPlan = self.workPlan["joints"].get(joint)
-        isCurve = self.workPlan.get("curve")
+        method_name = "set_joint_point_on_curve_info_plan"
+        self._joint_raise(joint , method_name)
+        self._exist_object_raise(node_name , method_name , False , True)
+        joint_plan = self.work_plan["joints"].get(joint)
+        is_curve = self.work_plan.get("curve")
 
         
         
-        if jointPlan is None:
-            raise ValueError(u"> bendManager.{} : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(methodName , joint))
-        if not isCurve :
-            raise ValueError(u"> bendManger.{} : 작업계획에 curve 데이터가 없습니다. defineCurve 메서드를 먼저 실행하십시오." .format(methodName) )
-        if not cmds.objExists(isCurve):
-            raise ValueError(u"> bendManger.{} : curve {}가 씬안에 없습니다." .format(methodName , isCurve))
+        if joint_plan is None:
+            raise ValueError(u"> bendManager.{} : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(method_name , joint))
+        if not is_curve :
+            raise ValueError(u"> bendManger.{} : 작업계획에 curve 데이터가 없습니다. define_curve 메서드를 먼저 실행하십시오." .format(method_name) )
+        if not cmds.objExists(is_curve):
+            raise ValueError(u"> bendManger.{} : curve {}가 씬안에 없습니다." .format(method_name , is_curve))
 
-        parameter = self._getParam(joint ,isCurve , True )
-        self._inputDictValue(self.workPlan , parameter , ["joints" , joint ,"parameter"])
-        self._inputDictValue(self.workPlan , nodeName , ["joints" , joint , "pointOnCurveinfo"])
-
-
+        parameter = self._get_param(joint ,is_curve , True )
+        self._input_dict_value(self.work_plan , parameter , ["joints" , joint ,"parameter"])
+        self._input_dict_value(self.work_plan , node_name , ["joints" , joint , "point_on_curve_info"])
 
 
 
-    def setJoint_ratioPlan(self , joint , scalingName , ratioName , outPutName ,distanceName  = None , switchName = None):
+
+
+    def set_joint_ratio_plan(self , joint , scaling_name , ratio_name , output_name ,distance_name  = None , switch_name = None):
         """Joint의 Stretch Ratio 계산에 필요한 노드 이름을 등록한다.
 
         Args:
             joint (str): 작업 계획이 존재하는 등록 Joint.
-            scalingName (str): 기본 길이와 전역 Scale을 곱할 multiplyDivide 이름.
-            ratioName (str): 현재 거리/기본 거리 비율을 구할 multiplyDivide 이름.
-            outPutName (str): Ratio를 Joint Translate로 변환할 출력 노드 이름.
-            distanceName (str, optional): 이전 POCI와 현재 POCI 사이의 거리 노드 이름.
-            switchName (str, optional): Stretch On/Off용 blendColors 노드 이름.
+            scaling_name (str): 기본 길이와 전역 Scale을 곱할 multiplyDivide 이름.
+            ratio_name (str): 현재 거리/기본 거리 비율을 구할 multiplyDivide 이름.
+            output_name (str): Ratio를 Joint Translate로 변환할 출력 노드 이름.
+            distance_name (str, optional): 이전 POCI와 현재 POCI 사이의 거리 노드 이름.
+            switch_name (str, optional): Stretch On/Off용 blendColors 노드 이름.
 
         Returns:
             dict: 갱신된 해당 Joint의 작업 계획.
         """
-        self._jointRaise(joint , "setJoint_ratioPlan")
-        jointPlan = self.workPlan["joints"].get(joint)
+        self._joint_raise(joint , "set_joint_ratio_plan")
+        joint_plan = self.work_plan["joints"].get(joint)
 
-        if jointPlan is None:
-            raise ValueError(u"> bendManager.setJoint_ratioPlan : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(joint))
+        if joint_plan is None:
+            raise ValueError(u"> bendManager.set_joint_ratio_plan : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(joint))
         
-        task = [("distanceNode" ,distanceName ),
-                ("scalingNode" ,scalingName ),
-                ("ratioNode" ,ratioName ),
-                ("stretchOutputNode" , outPutName),
-                ("stretchSwitchNode" , switchName)
+        task = [("distance_node" ,distance_name ),
+                ("scaling_node" ,scaling_name ),
+                ("ratio_node" ,ratio_name ),
+                ("stretch_output_node" , output_name),
+                ("stretch_switch_node" , switch_name)
                 ]
 
         for _ , x in  task:
             if x is None:
                 continue
-            self._existObjectRaise(x , "setJoint_ratioPlan" , False , True)
+            self._exist_object_raise(x , "set_joint_ratio_plan" , False , True)
 
-        for path , valueName in  task:
+        for path , value_name in  task:
             paths = ["joints" , joint , path]
 
-            self._inputDictValue(self.workPlan ,valueName , paths )
+            self._input_dict_value(self.work_plan ,value_name , paths )
 
         
-        return jointPlan
+        return joint_plan
 
-    def setJoint_volumePlan(self ,joint , divideName , powerName , outPutName , switchName = None  ):
+    def set_joint_volume_plan(self ,joint , divide_name , power_name , output_name , switch_name = None  ):
         """Joint의 Volume 보정 네트워크에 필요한 노드 이름을 등록한다.
 
         Args:
             joint (str): 작업 계획이 존재하는 등록 Joint.
-            divideName (str): Stretch Ratio의 역수를 구할 multiplyDivide 이름.
-            powerName (str): 역수의 제곱근을 구할 multiplyDivide 이름.
-            outPutName (str): Offset을 합산할 addDoubleLinear 이름.
-            switchName (str, optional): Volume On/Off용 blendColors 노드 이름.
+            divide_name (str): Stretch Ratio의 역수를 구할 multiplyDivide 이름.
+            power_name (str): 역수의 제곱근을 구할 multiplyDivide 이름.
+            output_name (str): Offset을 합산할 addDoubleLinear 이름.
+            switch_name (str, optional): Volume On/Off용 blendColors 노드 이름.
 
         Returns:
             dict: 갱신된 해당 Joint의 작업 계획.
 
-        ``switchName``을 생략하면 Volume 계산값을 항상 Joint Scale에 적용한다.
+        ``switch_name``을 생략하면 Volume 계산값을 항상 Joint Scale에 적용한다.
         """
 
-        methodName = "setJoint_volumePlan"
-        self._jointRaise(joint , methodName)
-        jointPlan = self.workPlan["joints"].get(joint)
+        method_name = "set_joint_volume_plan"
+        self._joint_raise(joint , method_name)
+        joint_plan = self.work_plan["joints"].get(joint)
 
-        if jointPlan is None:
-            raise ValueError(u"> bendManager.{} : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(methodName, joint))
-        task = [("volumeDivideNode",divideName ),
-                ("volumePowerNode" , powerName ),
-                ("volumeOutputNode" ,outPutName ),
-                ("volumeSwitchNode", switchName)
+        if joint_plan is None:
+            raise ValueError(u"> bendManager.{} : {} 는 작업 계획이 없습니다. setJointAxisPlan 메서드를 먼저 실행하십시오.".format(method_name, joint))
+        task = [("volume_divide_node",divide_name ),
+                ("volume_power_node" , power_name ),
+                ("volume_output_node" ,output_name ),
+                ("volume_switch_node", switch_name)
                 ]
         
         for _ , x in  task:
             if x is None:
                 continue
-            self._existObjectRaise(x , methodName , False , True)
+            self._exist_object_raise(x , method_name , False , True)
 
 
-        for path , valueName in  task:
+        for path , value_name in  task:
             paths = ["joints" , joint , path]
 
-            self._inputDictValue(self.workPlan ,valueName , paths )
+            self._input_dict_value(self.work_plan ,value_name , paths )
 
-        return jointPlan
+        return joint_plan
         
 
     def check_data(self):
@@ -607,83 +607,83 @@ class bendManager():
         설명하는 ``ValueError``를 발생시킨다. Maya 노드는 생성하지 않는다.
         """
         method_name = "check_data"
-        isCurve = self.workPlan.get("curve")
-        isScaleDefault = self.workPlan.get("scaleDefault")
-        isJoints = self.workPlan.get("joints")
+        is_curve = self.work_plan.get("curve")
+        is_scale_default = self.work_plan.get("scale_default")
+        is_joints = self.work_plan.get("joints")
 
 
-        isAttrObject = self.workPlan.get("attrTarget")
+        is_attr_object = self.work_plan.get("attr_target")
         #__
-        isStretchAttr = self.workPlan["stretchSwitchAttr"].get("attrName")
-        isVolumeAttr = self.workPlan["volumeSwitchAttr"].get("attrName")
-        isVolumeOffsetAttr = self.workPlan["volumeOffsetAttr"].get("attrName")
+        is_stretch_attr = self.work_plan["stretch_switch_attr"].get("attr_name")
+        is_volume_attr = self.work_plan["volume_switch_attr"].get("attr_name")
+        is_volume_offset_attr = self.work_plan["volume_offset_attr"].get("attr_name")
 
-        stretchObject = self.workPlan["stretchSwitchAttr"].get("object")
-        volumeObject = self.workPlan["volumeSwitchAttr"].get("object") 
-        volumeOffsetObject = self.workPlan["volumeOffsetAttr"].get("object")    
+        stretch_object = self.work_plan["stretch_switch_attr"].get("object")
+        volume_object = self.work_plan["volume_switch_attr"].get("object") 
+        volume_offset_object = self.work_plan["volume_offset_attr"].get("object")    
 
         stretch_plug = "{}.{}" .format(
-            stretchObject,
-            isStretchAttr
+            stretch_object,
+            is_stretch_attr
         )
 
         volume_plug = "{}.{}" .format(
-            volumeObject,
-            isVolumeAttr
+            volume_object,
+            is_volume_attr
         )
-        volumeOffset_plug = "{}.{}".format(
-            volumeOffsetObject,
-            isVolumeOffsetAttr
+        volume_offset_plug = "{}.{}".format(
+            volume_offset_object,
+            is_volume_offset_attr
         )
 
 
 
         #__check
 
-        if not isCurve:
+        if not is_curve:
             raise ValueError("> bend.Manager.{} : 작업계획에 curve가 지정되지않습니다." .format(method_name) )
-        if not isScaleDefault:
-            raise ValueError("> bend.Manager.{} : 작업계획에 scaleDefault가 지정되지않습니다." .format(method_name) )
-        if not isJoints:
+        if not is_scale_default:
+            raise ValueError("> bend.Manager.{} : 작업계획에 scale_default가 지정되지않습니다." .format(method_name) )
+        if not is_joints:
             raise ValueError("> bend.Manager.{} : 작업계획을 할 joint 데이터가 없습니다." .format(method_name) )
 
-        if not cmds.objExists(isCurve):
+        if not cmds.objExists(is_curve):
             raise ValueError("> bend.Manager.{} : 작업계획에 curve가 씬안에 없습니다." .format(method_name) )
-        if not cmds.objExists(isScaleDefault):
-            raise ValueError("> bend.Manager.{} : 작업계획에 scaleDefault가 씬안에 없습니다." .format(method_name) )
-        for x in isJoints.keys():
-            self._jointRaise(x , method_name , False )
+        if not cmds.objExists(is_scale_default):
+            raise ValueError("> bend.Manager.{} : 작업계획에 scale_default가 씬안에 없습니다." .format(method_name) )
+        for x in is_joints.keys():
+            self._joint_raise(x , method_name , False )
 
-        if (stretchObject and isStretchAttr and not cmds.objExists(stretch_plug)):
+        if (stretch_object and is_stretch_attr and not cmds.objExists(stretch_plug)):
             raise ValueError("> bend.Manager.{} : 씬안에 {} 가 없습니다." .format(method_name , stretch_plug) )
-        if (volumeObject and isVolumeAttr and not cmds.objExists(volume_plug)):
+        if (volume_object and is_volume_attr and not cmds.objExists(volume_plug)):
             raise ValueError("> bend.Manager.{} : 씬안에 {} 가 없습니다." .format(method_name , volume_plug) )
-        if (volumeOffsetObject and isVolumeOffsetAttr and not cmds.objExists(volumeOffset_plug)):
-            raise ValueError("> bend.Manager.{} : 씬안에 {} 가 없습니다." .format(method_name , volumeOffset_plug ) )
+        if (volume_offset_object and is_volume_offset_attr and not cmds.objExists(volume_offset_plug)):
+            raise ValueError("> bend.Manager.{} : 씬안에 {} 가 없습니다." .format(method_name , volume_offset_plug ) )
 
-        for workJnt , jointData in isJoints.items():
+        for work_jnt , joint_data in is_joints.items():
             task = [
-                ("primaryAxis" , jointData.get("primaryAxis")),
-                ("otherAxis" , jointData.get("otherAxis")),
-                ("defaultLength" , jointData.get("defaultLength")),
-                ("minusValue" , jointData.get("minusValue")),
-                ("pointOnCurveinfo" , jointData.get("pointOnCurveinfo")),
-                ("parameter", jointData.get("parameter"))
+                ("primary_axis" , joint_data.get("primary_axis")),
+                ("other_axis" , joint_data.get("other_axis")),
+                ("default_length" , joint_data.get("default_length")),
+                ("minus_value" , joint_data.get("minus_value")),
+                ("point_on_curve_info" , joint_data.get("point_on_curve_info")),
+                ("parameter", joint_data.get("parameter"))
             ]
-            for jointKeyName , value in task:
+            for joint_key_name , value in task:
                 
-                if jointKeyName in ("parameter", "defaultLength", "minusValue"):
-                    isInvalid = not isinstance(value, (int, float))
+                if joint_key_name in ("parameter", "default_length", "minus_value"):
+                    is_invalid = not isinstance(value, (int, float))
                 else:
-                    isInvalid = not value
+                    is_invalid = not value
 
-                if isInvalid:
+                if is_invalid:
                     raise ValueError(
                         u"> bendManager.{method} : {joint}의 "
                         u"{key} 값이 유효하지 않습니다. value={value}".format(
                             method=method_name,
-                            joint=workJnt,
-                            key=jointKeyName,
+                            joint=work_jnt,
+                            key=joint_key_name,
                             value=value
                         )
                     )
@@ -706,415 +706,415 @@ class bendManager():
             None
         """
         method_name = "build"
-        isCurve = self.workPlan.get("curve")
-        isScaleDefault = self.workPlan.get("scaleDefault")
-        isJoints = self.workPlan.get("joints")
+        is_curve = self.work_plan.get("curve")
+        is_scale_default = self.work_plan.get("scale_default")
+        is_joints = self.work_plan.get("joints")
 
 
-        isAttrObject = self.workPlan.get("attrTarget")
+        is_attr_object = self.work_plan.get("attr_target")
         #__
-        isStretchAttr = self.workPlan["stretchSwitchAttr"].get("attrName")
-        isStretchAttr_object = self.workPlan["stretchSwitchAttr"].get("object")
+        is_stretch_attr = self.work_plan["stretch_switch_attr"].get("attr_name")
+        is_stretch_attr_object = self.work_plan["stretch_switch_attr"].get("object")
 
-        isVolumeAttr = self.workPlan["volumeSwitchAttr"].get("attrName")
-        isVolumeAttr_object = self.workPlan["volumeSwitchAttr"].get("object")
+        is_volume_attr = self.work_plan["volume_switch_attr"].get("attr_name")
+        is_volume_attr_object = self.work_plan["volume_switch_attr"].get("object")
 
-        isVolumeOffsetAttr = self.workPlan["volumeOffsetAttr"].get("attrName")
-        isVolumeOffsetAttr_object = self.workPlan["volumeOffsetAttr"].get("object")
+        is_volume_offset_attr = self.work_plan["volume_offset_attr"].get("attr_name")
+        is_volume_offset_attr_object = self.work_plan["volume_offset_attr"].get("object")
 
-        isScaleDefault = self.workPlan.get("scaleDefault")
+        is_scale_default = self.work_plan.get("scale_default")
 
 
-        isStretch_all_elements = False
-        isVolume_all_elements = False
-        stretch_setRange = None
-        volume_setRange = None
-        isStretchNode_name = None
-        isStretchMin = None
-        isStretchMax = None
-        isVolumeNode_name = None
-        isVolumeMin = None
-        isVolumeMax = None
+        is_stretch_all_elements = False
+        is_volume_all_elements = False
+        stretch_set_range = None
+        volume_set_range = None
+        is_stretch_node_name = None
+        is_stretch_min = None
+        is_stretch_max = None
+        is_volume_node_name = None
+        is_volume_min = None
+        is_volume_max = None
 
-        if isStretchAttr_object  and isStretchAttr:
-            isStretchNode_name = self.workPlan["stretchSwitchAttr"].get("nodeName")
-            isStretchMin = self.workPlan["stretchSwitchAttr"].get("min")
-            isStretchMax = self.workPlan["stretchSwitchAttr"].get("max")
-            isStretch_all_elements =  all([
-                isStretchNode_name is not None,
-                isStretchMin is not None,
-                isStretchMax is not None
+        if is_stretch_attr_object  and is_stretch_attr:
+            is_stretch_node_name = self.work_plan["stretch_switch_attr"].get("node_name")
+            is_stretch_min = self.work_plan["stretch_switch_attr"].get("min")
+            is_stretch_max = self.work_plan["stretch_switch_attr"].get("max")
+            is_stretch_all_elements =  all([
+                is_stretch_node_name is not None,
+                is_stretch_min is not None,
+                is_stretch_max is not None
             ])
 
-        if isVolumeAttr_object  and isVolumeAttr:
-            isVolumeNode_name = self.workPlan["volumeSwitchAttr"].get("nodeName")
-            isVolumeMin = self.workPlan["volumeSwitchAttr"].get("min")
-            isVolumeMax = self.workPlan["volumeSwitchAttr"].get("max")
-            isVolume_all_elements = all([
-                isVolumeNode_name is not None ,
-                isVolumeMin  is not None, 
-                isVolumeMax is not None 
+        if is_volume_attr_object  and is_volume_attr:
+            is_volume_node_name = self.work_plan["volume_switch_attr"].get("node_name")
+            is_volume_min = self.work_plan["volume_switch_attr"].get("min")
+            is_volume_max = self.work_plan["volume_switch_attr"].get("max")
+            is_volume_all_elements = all([
+                is_volume_node_name is not None ,
+                is_volume_min  is not None, 
+                is_volume_max is not None 
             ])
 
-        if isStretch_all_elements:
-            stretch_setRange , _ = self._createNode(
-                names = isStretchNode_name ,
-                nodeType = "setRange" ,
-                methodName = method_name ,
-                setValueDict = {
+        if is_stretch_all_elements:
+            stretch_set_range , _ = self._create_node(
+                names = is_stretch_node_name ,
+                node_type = "setRange" ,
+                method_name = method_name ,
+                set_value_dict = {
                     "minX" : {"value" : 0},
                     "maxX" : {"value" : 1},
-                    "oldMinX" : {"value" : isStretchMin},
-                    "oldMaxX" : {"value" : isStretchMax}
+                    "oldMinX" : {"value" : is_stretch_min},
+                    "oldMaxX" : {"value" : is_stretch_max}
                     },
-                cnt_sourceDict = {
-                    "{}.{}".format(isStretchAttr_object, isStretchAttr) : "valueX"
+                cnt_source_dict = {
+                    "{}.{}".format(is_stretch_attr_object, is_stretch_attr) : "valueX"
                 }
             )
-        if isVolume_all_elements:
-            volume_setRange , _ = self._createNode(
-                names = isVolumeNode_name ,
-                nodeType = "setRange" ,
-                methodName = method_name ,
-                setValueDict = {
+        if is_volume_all_elements:
+            volume_set_range , _ = self._create_node(
+                names = is_volume_node_name ,
+                node_type = "setRange" ,
+                method_name = method_name ,
+                set_value_dict = {
                     "minX" : {"value" : 0},
                     "maxX" : {"value" : 1},
-                    "oldMinX" : {"value" : isVolumeMin},
-                    "oldMaxX" : {"value" : isVolumeMax}
+                    "oldMinX" : {"value" : is_volume_min},
+                    "oldMaxX" : {"value" : is_volume_max}
                     },
-                cnt_sourceDict = {
-                    "{}.{}".format(isVolumeAttr_object, isVolumeAttr) : "valueX"
+                cnt_source_dict = {
+                    "{}.{}".format(is_volume_attr_object, is_volume_attr) : "valueX"
                 }
             )
         
         old_pocif = None
-        orderedJoints = list(self.workJoints)
-        for workJnt in orderedJoints:
-            jointData = isJoints.get(workJnt)
-            if jointData is None:
+        ordered_joints = list(self.work_joints)
+        for work_jnt in ordered_joints:
+            joint_data = is_joints.get(work_jnt)
+            if joint_data is None:
                 raise ValueError(
                     u"> bendManager.build : {}의 작업 계획이 없습니다.".format(
-                        workJnt
+                        work_jnt
                     )
                 )
 
-            pocifName = jointData.get("pointOnCurveinfo")
-            parameter_data = jointData.get("parameter")
-            distance_name = jointData.get("distanceNode")
+            pocif_name = joint_data.get("point_on_curve_info")
+            parameter_data = joint_data.get("parameter")
+            distance_name = joint_data.get("distance_node")
 
-            pocif = self._createPocif(
-                names=pocifName,
-                targetObject=workJnt,
-                curveObject=isCurve,
+            pocif = self._create_pocif(
+                names=pocif_name,
+                target_object=work_jnt,
+                curve_object=is_curve,
                 parameter=parameter_data,
-                TurnOnPercentage=True
+                turn_on_percentage=True
             )
 
             if old_pocif and distance_name:
-                self._createDistance(
+                self._create_distance(
                     names=distance_name,
-                    startObject_n_attr="{}.position".format(old_pocif),
-                    endObject_n_attr="{}.position".format(pocif)
+                    start_object_n_attr="{}.position".format(old_pocif),
+                    end_object_n_attr="{}.position".format(pocif)
                 )
 
             old_pocif = pocif
 
-        for workJnt in orderedJoints:
-            jointData = isJoints.get(workJnt)
+        for work_jnt in ordered_joints:
+            joint_data = is_joints.get(work_jnt)
 
-            if jointData is None:
+            if joint_data is None:
                 raise ValueError(
                     u"> bendManager.build : {}의 작업 계획이 없습니다.".format(
-                        workJnt
+                        work_jnt
                     )
                 )
-            isScalingNode = jointData.get("scalingNode")
-            isRatioNode = jointData.get("ratioNode")
+            is_scaling_node = joint_data.get("scaling_node")
+            is_ratio_node = joint_data.get("ratio_node")
             
-            isDistance = jointData.get("distanceNode")
-            isStretchBlend = jointData.get("stretchSwitchNode")
-            isOutputNode = jointData.get("stretchOutputNode")
-            isVolumeBlend = jointData.get("volumeSwitchNode")
-            isVolumeDivideNode = jointData.get("volumeDivideNode")
-            isVolumePowerNode = jointData.get("volumePowerNode")
-            isVolumeOutputNode = jointData.get("volumeOutputNode")
+            is_distance = joint_data.get("distance_node")
+            is_stretch_blend = joint_data.get("stretch_switch_node")
+            is_output_node = joint_data.get("stretch_output_node")
+            is_volume_blend = joint_data.get("volume_switch_node")
+            is_volume_divide_node = joint_data.get("volume_divide_node")
+            is_volume_power_node = joint_data.get("volume_power_node")
+            is_volume_output_node = joint_data.get("volume_output_node")
 
-            jointLength = jointData.get("defaultLength")
-            jointLengthMinus = jointData.get("minusValue")
-            primaryAxis = jointData.get("primaryAxis")
-            otherAxis = jointData.get("otherAxis")
+            joint_length = joint_data.get("default_length")
+            joint_length_minus = joint_data.get("minus_value")
+            primary_axis = joint_data.get("primary_axis")
+            other_axis = joint_data.get("other_axis")
 
 
-            scalingNode = None
-            ratioNode = None
-            stretchBlendNode = None 
-            outputNode = None
-            volumeBlendNode= None
-            volumeDivideNode = None
-            volumePowerNode = None
-            volumeOutputNode = None
+            scaling_node = None
+            ratio_node = None
+            stretch_blend_node = None 
+            output_node = None
+            volume_blend_node= None
+            volume_divide_node = None
+            volume_power_node = None
+            volume_output_node = None
 
-            if not isDistance:
+            if not is_distance:
                 continue
             
-            if isScalingNode and isScaleDefault:
-                scalingNode , _ = self._createNode(
-                        names = isScalingNode,
-                        nodeType = "multiplyDivide",
-                        methodName = method_name ,
-                        setValueDict = {
-                            "input1X" : {"value" : jointLength },
+            if is_scaling_node and is_scale_default:
+                scaling_node , _ = self._create_node(
+                        names = is_scaling_node,
+                        node_type = "multiplyDivide",
+                        method_name = method_name ,
+                        set_value_dict = {
+                            "input1X" : {"value" : joint_length },
                             "operation" : {"value" : 1}
                         },
-                        cnt_sourceDict = {
-                            isScaleDefault : "input2X"
+                        cnt_source_dict = {
+                            is_scale_default : "input2X"
                         }
                     )
-            if isRatioNode and scalingNode:
-                ratioNode , _ = self._createNode(
-                        names = isRatioNode,
-                        nodeType = "multiplyDivide",
-                        methodName = method_name ,
-                        setValueDict = { "operation" : {"value" : 2}},
-                        cnt_sourceDict= { 
-                            "{}.distance" .format(jointData.get("distanceNode")) :  "input1X",
-                            "{}.outputX" .format(scalingNode) : "input2X"
+            if is_ratio_node and scaling_node:
+                ratio_node , _ = self._create_node(
+                        names = is_ratio_node,
+                        node_type = "multiplyDivide",
+                        method_name = method_name ,
+                        set_value_dict = { "operation" : {"value" : 2}},
+                        cnt_source_dict= { 
+                            "{}.distance" .format(joint_data.get("distance_node")) :  "input1X",
+                            "{}.outputX" .format(scaling_node) : "input2X"
                             }
                 )
-            if isStretchBlend and ratioNode:
+            if is_stretch_blend and ratio_node:
                 stretch_cnt_data = {
                 }
-                if stretch_setRange:
-                    add_data = { "{}.outValueX" .format(stretch_setRange) : "blender"}
+                if stretch_set_range:
+                    add_data = { "{}.outValueX" .format(stretch_set_range) : "blender"}
                     stretch_cnt_data.update(add_data)
-                ratio_cnt_data = {"{}.outputX" .format(ratioNode) : "color1R"  }
+                ratio_cnt_data = {"{}.outputX" .format(ratio_node) : "color1R"  }
                 stretch_cnt_data.update(ratio_cnt_data)
 
-                stretchBlendNode , _ = self._createNode(
-                    names =  isStretchBlend,
-                    nodeType = "blendColors",
-                    methodName = method_name ,
-                    setValueDict = { "color2R" : {"value" : 1}  },
-                    cnt_sourceDict = stretch_cnt_data
+                stretch_blend_node , _ = self._create_node(
+                    names =  is_stretch_blend,
+                    node_type = "blendColors",
+                    method_name = method_name ,
+                    set_value_dict = { "color2R" : {"value" : 1}  },
+                    cnt_source_dict = stretch_cnt_data
                 )
-            if isOutputNode:
+            if is_output_node:
                 output_cnt_data = {}
-                if stretchBlendNode:
+                if stretch_blend_node:
                     output_cnt_data.update({
-                        "{}.outputR" .format(stretchBlendNode) : "input1"
+                        "{}.outputR" .format(stretch_blend_node) : "input1"
                     })
                 else:
                     output_cnt_data.update({
-                        "{}.outputX" .format(ratioNode) : "input1"
+                        "{}.outputX" .format(ratio_node) : "input1"
                     })
-                outputNode , _ = self._createNode(
-                    names =isOutputNode,
-                    nodeType = "multDoubleLinear",
-                    methodName = method_name ,
-                    setValueDict = { "input2" : {"value" : jointLength * jointLengthMinus}},
-                    cnt_sourceDict = output_cnt_data,
-                    cut_destinationDict = { "output" :workJnt + ".translate{}" .format(primaryAxis)}
+                output_node , _ = self._create_node(
+                    names =is_output_node,
+                    node_type = "multDoubleLinear",
+                    method_name = method_name ,
+                    set_value_dict = { "input2" : {"value" : joint_length * joint_length_minus}},
+                    cnt_source_dict = output_cnt_data,
+                    cut_destination_dict = { "output" :work_jnt + ".translate{}" .format(primary_axis)}
                 )
 
             if (
-                    isVolumeDivideNode
-                    and isVolumePowerNode
-                    and isVolumeOutputNode
-                    and ratioNode
+                    is_volume_divide_node
+                    and is_volume_power_node
+                    and is_volume_output_node
+                    and ratio_node
                 ):
-                volumeDivideNode, _ = self._createNode(
-                    names=isVolumeDivideNode,
-                    nodeType="multiplyDivide",
-                    methodName=method_name,
-                    setValueDict={
+                volume_divide_node, _ = self._create_node(
+                    names=is_volume_divide_node,
+                    node_type="multiplyDivide",
+                    method_name=method_name,
+                    set_value_dict={
                         "input1X": {"value": 1},
                         "operation": {"value": 2}
                     },
-                    cnt_sourceDict={
-                        "{}.outputX".format(ratioNode): "input2X"
+                    cnt_source_dict={
+                        "{}.outputX".format(ratio_node): "input2X"
                     }
                 )
-                volumePowerNode, _ = self._createNode(
-                    names=isVolumePowerNode,
-                    nodeType="multiplyDivide",
-                    methodName=method_name,
-                    setValueDict={
+                volume_power_node, _ = self._create_node(
+                    names=is_volume_power_node,
+                    node_type="multiplyDivide",
+                    method_name=method_name,
+                    set_value_dict={
                         "input2X": {"value": 0.5},
                         "operation": {"value": 3}
                     },
-                    cnt_sourceDict={
+                    cnt_source_dict={
                         "{}.outputX".format(
-                            volumeDivideNode
+                            volume_divide_node
                         ): "input1X"
                     }
                 )
-                volumeSource = "{}.outputX".format(volumePowerNode)
-                if isVolumeBlend:
-                    volume_cnt_data = {volumeSource: "color1R"}
+                volume_source = "{}.outputX".format(volume_power_node)
+                if is_volume_blend:
+                    volume_cnt_data = {volume_source: "color1R"}
 
                     volume_set_data = {"color2R": {"value": 1}}
-                    if volume_setRange:
-                        volume_cnt_data["{}.outValueX".format( volume_setRange)] = "blender"
+                    if volume_set_range:
+                        volume_cnt_data["{}.outValueX".format( volume_set_range)] = "blender"
                     else:
                         volume_set_data["blender"] = {"value": 1}
 
-                    volumeBlendNode, _ = self._createNode(
-                        names=isVolumeBlend,
-                        nodeType="blendColors",
-                        methodName=method_name,
-                        setValueDict=volume_set_data,
-                        cnt_sourceDict=volume_cnt_data
+                    volume_blend_node, _ = self._create_node(
+                        names=is_volume_blend,
+                        node_type="blendColors",
+                        method_name=method_name,
+                        set_value_dict=volume_set_data,
+                        cnt_source_dict=volume_cnt_data
                     )
-                    volumeSource = "{}.outputR".format(volumeBlendNode)
+                    volume_source = "{}.outputR".format(volume_blend_node)
 
-                outputInput_cnt_data = {volumeSource: "input1"}
-                if (isVolumeOffsetAttr_object and isVolumeOffsetAttr):
-                    volume_offset_attr = "{}.{}".format(isVolumeOffsetAttr_object,isVolumeOffsetAttr)
+                output_input_cnt_data = {volume_source: "input1"}
+                if (is_volume_offset_attr_object and is_volume_offset_attr):
+                    volume_offset_attr = "{}.{}".format(is_volume_offset_attr_object,is_volume_offset_attr)
 
                     if cmds.objExists(volume_offset_attr):
-                        outputInput_cnt_data[volume_offset_attr] = "input2"
+                        output_input_cnt_data[volume_offset_attr] = "input2"
 
-                volumeOutputNode, _ = self._createNode(
-                    names=isVolumeOutputNode,
-                    nodeType="addDoubleLinear",
-                    methodName=method_name,
-                    cnt_sourceDict=outputInput_cnt_data
+                volume_output_node, _ = self._create_node(
+                    names=is_volume_output_node,
+                    node_type="addDoubleLinear",
+                    method_name=method_name,
+                    cnt_source_dict=output_input_cnt_data
                 )
-                for axis in otherAxis:
-                    cmds.connectAttr("{}.output".format( volumeOutputNode),"{}.scale{}".format(workJnt,axis),f=True)
+                for axis in other_axis:
+                    cmds.connectAttr("{}.output".format( volume_output_node),"{}.scale{}".format(work_jnt,axis),f=True)
 
-        ikHandle = None
+        ik_handle = None
 
-        ik_data = self.workPlan.get("ikhandleData")
+        ik_data = self.work_plan.get("ik_handle_data")
         
 
         if ik_data:
 
-            isIkhandle_name = ik_data.get("ik_name")
-            isIkhandle_type = ik_data.get("ik_type")
-            isStart_joint = ik_data.get("start_joint")
-            isEnd_joint = ik_data.get("end_joint")
-            isTwist_enable = ik_data.get("twist_enable")
-            isWorld_upType = ik_data.get("world_upType")
-            isForward_axis = ik_data.get("forward_axis")
-            isUp_axis = ik_data.get("upAxis")
+            is_ik_handle_name = ik_data.get("ik_name")
+            is_ik_handle_type = ik_data.get("ik_type")
+            is_start_joint = ik_data.get("start_joint")
+            is_end_joint = ik_data.get("end_joint")
+            is_twist_enable = ik_data.get("twist_enable")
+            is_world_up_type = ik_data.get("world_up_type")
+            is_forward_axis = ik_data.get("forward_axis")
+            is_up_axis = ik_data.get("up_axis")
 
-            isUp_vector1 = ik_data.get("up_vector1")
-            isUp_vector2 = ik_data.get("up_vector2")
+            is_up_vector1 = ik_data.get("up_vector1")
+            is_up_vector2 = ik_data.get("up_vector2")
 
-            isWorld_upObject1 = ik_data.get("world_upObject1")
-            isWorld_upObject2 = ik_data.get("world_upObject2")
+            is_world_up_object1 = ik_data.get("world_up_object1")
+            is_world_up_object2 = ik_data.get("world_up_object2")
 
-            if isIkhandle_name and isStart_joint and isEnd_joint:
+            if is_ik_handle_name and is_start_joint and is_end_joint:
 
 
                 flag = {
-                    "n" :  isIkhandle_name,
-                    "sj" : isStart_joint,
-                    "ee" : isEnd_joint,
-                    "sol" : isIkhandle_type,
+                    "n" :  is_ik_handle_name,
+                    "sj" : is_start_joint,
+                    "ee" : is_end_joint,
+                    "sol" : is_ik_handle_type,
                 }
-                if isIkhandle_type == "ikSplineSolver":
+                if is_ik_handle_type == "ikSplineSolver":
                     flag.update({
-                    "c": isCurve,
+                    "c": is_curve,
                     "ccv": False
                 })
 
-                ikHandle = cmds.ikHandle(**flag)
-                ikHandle = ikHandle[0]
+                ik_handle = cmds.ikHandle(**flag)
+                ik_handle = ik_handle[0]
 
-            if ikHandle and isIkhandle_type == "ikSplineSolver" and isTwist_enable:
-                if isTwist_enable:
-                    cmds.setAttr(ikHandle + ".dTwistControlEnable" , isTwist_enable )
-                if isWorld_upType is not None:
-                    cmds.setAttr(ikHandle + ".dWorldUpType" , isWorld_upType )
-                if isForward_axis is not None:
-                    cmds.setAttr(ikHandle + ".dForwardAxis" , isForward_axis )
-                if isUp_axis is not None:
-                    cmds.setAttr(ikHandle + ".dWorldUpAxis" , isUp_axis )
+            if ik_handle and is_ik_handle_type == "ikSplineSolver" and is_twist_enable:
+                if is_twist_enable:
+                    cmds.setAttr(ik_handle + ".dTwistControlEnable" , is_twist_enable )
+                if is_world_up_type is not None:
+                    cmds.setAttr(ik_handle + ".dWorldUpType" , is_world_up_type )
+                if is_forward_axis is not None:
+                    cmds.setAttr(ik_handle + ".dForwardAxis" , is_forward_axis )
+                if is_up_axis is not None:
+                    cmds.setAttr(ik_handle + ".dWorldUpAxis" , is_up_axis )
 
-                if isUp_vector1:
-                    cmds.setAttr(ikHandle + ".dWorldUpVector" , *isUp_vector1  , type = "double3")
-                if isUp_vector2:
-                    cmds.setAttr(ikHandle + ".dWorldUpVectorEnd" , *isUp_vector2  , type = "double3")
-                if isWorld_upObject1:
-                    cmds.connectAttr("{}.worldMatrix[0]" .format(isWorld_upObject1) , "{}.dWorldUpMatrix" .format(ikHandle) ,f =1 )
-                if isWorld_upObject2:
-                    cmds.connectAttr("{}.worldMatrix[0]" .format(isWorld_upObject2) , "{}.dWorldUpMatrixEnd" .format(ikHandle) ,f =1 )
+                if is_up_vector1:
+                    cmds.setAttr(ik_handle + ".dWorldUpVector" , *is_up_vector1  , type = "double3")
+                if is_up_vector2:
+                    cmds.setAttr(ik_handle + ".dWorldUpVectorEnd" , *is_up_vector2  , type = "double3")
+                if is_world_up_object1:
+                    cmds.connectAttr("{}.worldMatrix[0]" .format(is_world_up_object1) , "{}.dWorldUpMatrix" .format(ik_handle) ,f =1 )
+                if is_world_up_object2:
+                    cmds.connectAttr("{}.worldMatrix[0]" .format(is_world_up_object2) , "{}.dWorldUpMatrixEnd" .format(ik_handle) ,f =1 )
 
-    def setScaleDefault(self , names = None , scaleAttr = ".scaleX", defaultName = "scaleDefault"):
+    def set_scale_default(self , names = None , scale_attr = ".scaleX", default_name = "scale_default"):
         """Stretch 기준 길이에 곱할 전역 Scale Plug를 등록한다.
 
         Args:
             names (str, optional): Scale 속성을 가진 Transform 노드 이름.
-            scaleAttr (str): 노드 이름 뒤에 붙일 Scale 속성 경로. 기본값은 .scaleX.
-            defaultName (str): 별도 기준 Transform을 생성할 때 사용할 이름.
+            scale_attr (str): 노드 이름 뒤에 붙일 Scale 속성 경로. 기본값은 .scaleX.
+            default_name (str): 별도 기준 Transform을 생성할 때 사용할 이름.
 
         Returns:
             str or None: 사용한 Transform 노드 이름. 현재 구현에서는 ``names``를
             생략하면 새 노드를 만들지 않고 None을 반환한다.
 
-        지정한 Plug가 없으면 ``defaultName``의 Transform을 생성하고 그 Scale
-        속성을 ``workPlan['scaleDefault']``에 저장한다.
+        지정한 Plug가 없으면 ``default_name``의 Transform을 생성하고 그 Scale
+        속성을 ``work_plan['scale_default']``에 저장한다.
         """
 
-        scaleDefault = None
-        if names and cmds.objExists(names + scaleAttr):
-            self._existObjectRaise(names , "setScaleDefault" , False , True)
-            scaleDefault = names
+        scale_default = None
+        if names and cmds.objExists(names + scale_attr):
+            self._exist_object_raise(names , "set_scale_default" , False , True)
+            scale_default = names
         else:
-            scaleDefault = cmds.createNode("transform" , n =defaultName  )
+            scale_default = cmds.createNode("transform" , n =default_name  )
 
-        self.workPlan["scaleDefault"] = scaleDefault + scaleAttr
-        return scaleDefault
+        self.work_plan["scale_default"] = scale_default + scale_attr
+        return scale_default
 
     #------------------------------------------------------------------ helper method
 
 
-    def _createNode(self , names , nodeType , methodName  , setValueDict = None , cnt_sourceDict = None , cut_destinationDict = None):
+    def _create_node(self , names , node_type , method_name  , set_value_dict = None , cnt_source_dict = None , cut_destination_dict = None):
         """Utility 노드를 생성하고 값 설정 및 입출력 연결을 일괄 처리한다.
 
         Args:
             names (str): 생성할 Maya 노드 이름.
-            nodeType (str): ``cmds.createNode``에 전달할 노드 타입.
-            methodName (str): 오류 메시지에 표시할 호출 메서드 이름.
-            setValueDict (dict, optional): ``속성: {'value': 값, 'type': 타입}``
-                형식의 setAttr 계획. compound 값은 sequence로 전달한다.
-            cnt_sourceDict (dict, optional): ``외부 Source Plug: 새 노드 입력 속성``
+            node_type (str): ``cmds.createNode``에 전달할 노드 타입.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            set_value_dict (dict, optional): ``속성: {'value': 값, 'type': 타입}``
+                형식의 set_attr 계획. compound 값은 sequence로 전달한다.
+            cnt_source_dict (dict, optional): ``외부 Source Plug: 새 노드 입력 속성``
                 형식의 연결 계획.
-            cut_destinationDict (dict, optional): ``새 노드 출력 속성: 외부
+            cut_destination_dict (dict, optional): ``새 노드 출력 속성: 외부
                 Destination Plug`` 형식의 연결 계획.
 
         Returns:
             tuple: 생성된 노드 이름과 작업 결과 dictionary. 노드 생성 자체가
             실패하면 None을 반환한다.
 
-        setAttr/connectAttr 실패는 결과의 ``error`` 목록에 기록하고 가능한 나머지
+        set_attr/connectAttr 실패는 결과의 ``error`` 목록에 기록하고 가능한 나머지
         작업을 계속한다. 연결에는 force 옵션을 사용하므로 기존 연결을 바꿀 수 있다.
         """
         node = None
-        printResult = {
+        print_result = {
             "name" : None,
-            "nodeType" : None,
-            "setAttr" : {},
+            "node_type" : None,
+            "set_attr" : {},
             "sources" : {},
             "destinations" : {},
             "error" : []
         }
 
-        self._existObjectRaise(names , methodName  , False , True)
-        self._existObjectRaise(nodeType , methodName , False , True)
+        self._exist_object_raise(names , method_name  , False , True)
+        self._exist_object_raise(node_type , method_name , False , True)
 
-        if setValueDict and not isinstance( setValueDict , dict ):
-            raise ValueError(u"> bendManager.{} : setValueDict {}는 dict 자료형이어야합니다. " )
-        if cnt_sourceDict and not isinstance( cnt_sourceDict , dict ):
-            raise ValueError(u"> bendManager.{} : cnt_sourceDict {}는 dict 자료형이어야합니다. " )
-        if cut_destinationDict and not isinstance( cut_destinationDict, dict ):
-            raise ValueError(u"> bendManager.{} : cut_destinationDict {}는 dict 자료형이어야합니다. " )
+        if set_value_dict and not isinstance( set_value_dict , dict ):
+            raise ValueError(u"> bendManager.{} : set_value_dict {}는 dict 자료형이어야합니다. " )
+        if cnt_source_dict and not isinstance( cnt_source_dict , dict ):
+            raise ValueError(u"> bendManager.{} : cnt_source_dict {}는 dict 자료형이어야합니다. " )
+        if cut_destination_dict and not isinstance( cut_destination_dict, dict ):
+            raise ValueError(u"> bendManager.{} : cut_destination_dict {}는 dict 자료형이어야합니다. " )
         try:
-            node = cmds.createNode( nodeType , n =  names ) 
-            printResult["name"] = node
-            printResult["nodeType"] = nodeType
+            node = cmds.createNode( node_type , n =  names ) 
+            print_result["name"] = node
+            print_result["node_type"] = node_type
 
         except:
             node = None
@@ -1122,172 +1122,172 @@ class bendManager():
         if node is None:
             return None
 
-        compoundTypes = (
+        compound_types = (
                 "double2", "double3",
                 "float2", "float3",
                 "long2", "long3",
                 "short2", "short3"
             )
 
-        if setValueDict:
-            setDict = {}
-            for inputAttr, attrData in setValueDict.items():
+        if set_value_dict:
+            set_dict = {}
+            for input_attr, attr_data in set_value_dict.items():
                 try:
                     flags = {}
-                    if not isinstance(attrData, dict):
+                    if not isinstance(attr_data, dict):
                         raise ValueError(
-                            u"{} : dict 자료형이어야 합니다.".format(inputAttr)
+                            u"{} : dict 자료형이어야 합니다.".format(input_attr)
                         )
-                    if "value" not in attrData:
+                    if "value" not in attr_data:
                         raise ValueError(
-                            u"{} : setValue가 정의되지 않았습니다.".format(inputAttr)
+                            u"{} : set_value가 정의되지 않았습니다.".format(input_attr)
                         )
 
-                    setValue = attrData.get("value")
-                    setType = attrData.get("type")
+                    set_value = attr_data.get("value")
+                    set_type = attr_data.get("type")
 
-                    if setType:
-                        flags = {"type" : setType}
-                    keyData = "{}.{}".format(node, inputAttr)
+                    if set_type:
+                        flags = {"type" : set_type}
+                    key_data = "{}.{}".format(node, input_attr)
 
-                    if setType in compoundTypes:
-                        cmds.setAttr(keyData, *setValue, **flags)
+                    if set_type in compound_types:
+                        cmds.setAttr(key_data, *set_value, **flags)
                     else:
-                        cmds.setAttr(keyData, setValue, **flags)
+                        cmds.setAttr(key_data, set_value, **flags)
 
 
-                    setDict[keyData] = setValue
+                    set_dict[key_data] = set_value
 
 
                 except Exception as e:
-                    print ("> bendManager.{} : 오류 내용 {}" .format(methodName , e))
-                    printResult["error"].append("> bendManager.{} : 오류 내용 {}\n".format(methodName, e) )
-            printResult["setAttr"] = setDict
+                    print ("> bendManager.{} : 오류 내용 {}" .format(method_name , e))
+                    print_result["error"].append("> bendManager.{} : 오류 내용 {}\n".format(method_name, e) )
+            print_result["set_attr"] = set_dict
             
 
-        if cnt_sourceDict:
-            sourceData = {}
-            for sourceObjAttr , nodeAttr in cnt_sourceDict.items():
+        if cnt_source_dict:
+            source_data = {}
+            for source_obj_attr , node_attr in cnt_source_dict.items():
                 try:
-                    valueData = "{}.{}" .format(node, nodeAttr)
-                    cmds.connectAttr(sourceObjAttr , valueData ,f =1)
-                    sourceData[sourceObjAttr ] = valueData
+                    value_data = "{}.{}" .format(node, node_attr)
+                    cmds.connectAttr(source_obj_attr , value_data ,f =1)
+                    source_data[source_obj_attr ] = value_data
                 except Exception as e:
-                    print ("> bendManager.{} : 오류 내용 {}" .format(methodName , e))
-                    printResult["error"].append("> bendManager.{} : 오류 내용 {}\n".format(methodName, e))
-            printResult["sources"] = sourceData
+                    print ("> bendManager.{} : 오류 내용 {}" .format(method_name , e))
+                    print_result["error"].append("> bendManager.{} : 오류 내용 {}\n".format(method_name, e))
+            print_result["sources"] = source_data
 
-        if cut_destinationDict:
-            destinationData = {}
-            for outputAttr , destination in cut_destinationDict.items():
+        if cut_destination_dict:
+            destination_data = {}
+            for output_attr , destination in cut_destination_dict.items():
                 try:
-                    key_outData = "{}.{}".format(node , outputAttr)
-                    cmds.connectAttr(key_outData , destination ,f =1)
-                    destinationData[key_outData] = destination
+                    key_out_data = "{}.{}".format(node , output_attr)
+                    cmds.connectAttr(key_out_data , destination ,f =1)
+                    destination_data[key_out_data] = destination
                 except Exception as e:
-                    print ("> bendManager.{} : 오류 내용 {}" .format(methodName , e))
-                    printResult["error"].append("> bendManager.{} : 오류 내용 {}\n".format(methodName, e))
-            printResult["destinations"] = destinationData
+                    print ("> bendManager.{} : 오류 내용 {}" .format(method_name , e))
+                    print_result["error"].append("> bendManager.{} : 오류 내용 {}\n".format(method_name, e))
+            print_result["destinations"] = destination_data
 
-        return node , printResult
+        return node , print_result
 
 
-    def _setCustomAttr(self , item , attrName, methodName  , min =0 , max = 10 , dictPaths = None):
+    def _set_custom_attr(self , item , attr_name, method_name  , min =0 , max = 10 , dict_paths = None):
         """사용자 double 속성을 생성 또는 편집하고 작업 계획에 기록한다.
 
         Args:
             item (str): 속성을 소유할 Maya 노드.
-            attrName (str): 속성 이름.
-            methodName (str): 검증 오류에 표시할 호출 메서드 이름.
+            attr_name (str): 속성 이름.
+            method_name (str): 검증 오류에 표시할 호출 메서드 이름.
             min (float or None): 최소 제한. None이면 제한을 제거한다.
             max (float or None): 최대 제한. None이면 제한을 제거한다.
-            dictPaths (str): ``workPlan``에서 값을 저장할 상위 키.
+            dict_paths (str): ``work_plan``에서 값을 저장할 상위 키.
 
         기존 속성은 범위만 편집하며, 새 속성은 keyable double로 생성한다.
         """
             
-        self._existObjectRaise(item , methodName)
-        self._existObjectRaise( attrName , methodName , False , True)
-        isDictPaths = dictPaths  in self.workPlan
-        if not isDictPaths:
-            refData = self.workPlan.copy()
-            refPrint = pprint.pformat(refData ,width=80)
-            raise ValueError(u"> bendManager._setCustomAttr : {} 는 workPlan 데이터에 없습니다.\n> 참고 {}".format(dictPaths , refPrint) )
+        self._exist_object_raise(item , method_name)
+        self._exist_object_raise( attr_name , method_name , False , True)
+        is_dict_paths = dict_paths  in self.work_plan
+        if not is_dict_paths:
+            ref_data = self.work_plan.copy()
+            ref_print = pprint.pformat(ref_data ,width=80)
+            raise ValueError(u"> bendManager._set_custom_attr : {} 는 work_plan 데이터에 없습니다.\n> 참고 {}".format(dict_paths , ref_print) )
 
         if min and not isinstance(min ,(int , float)):
-            raise ValueError(u"> bendManager._setCustomAttr : {} 는 min은 int, float 에 해당해야 합니다.")
+            raise ValueError(u"> bendManager._set_custom_attr : {} 는 min은 int, float 에 해당해야 합니다.")
         if max and not isinstance(max ,(int , float)):
-            raise ValueError(u"> bendManager._setCustomAttr : {} 는 max은 int, float 에 해당해야 합니다.")
+            raise ValueError(u"> bendManager._set_custom_attr : {} 는 max은 int, float 에 해당해야 합니다.")
 
         
         if min is not None and max is not None:
             if min > max:
                 raise ValueError(
-                    u"> bendManager._setCustomAttr : min {} 이 max {} 보다 큽니다.".format(min, max)
+                    u"> bendManager._set_custom_attr : min {} 이 max {} 보다 큽니다.".format(min, max)
                 )
 
 
-        isAttr = cmds.attributeQuery( attrName ,node = item , ex =1 )
-        #objectAttr = "{}.{}" .format(item , attrName)
-        editFlag = {}
+        is_attr = cmds.attributeQuery( attr_name ,node = item , ex =1 )
+        #objectAttr = "{}.{}" .format(item , attr_name)
+        edit_flag = {}
 
 
         if min is None:
-            editFlag.update({"hasMinValue" : False  })
+            edit_flag.update({"hasMinValue" : False  })
         else:
-            editFlag.update({"hasMinValue" : True  , "min" : min})
+            edit_flag.update({"hasMinValue" : True  , "min" : min})
         if max is None:
-            editFlag.update({"hasMaxValue" : False  })
+            edit_flag.update({"hasMaxValue" : False  })
         else:
-            editFlag.update({"hasMaxValue" : True  , "max" : max})
-        if isAttr:
-            editFlag.update({"e" : True})
-            cmds.addAttr( "{}.{}".format(item, attrName) ,**editFlag )
+            edit_flag.update({"hasMaxValue" : True  , "max" : max})
+        if is_attr:
+            edit_flag.update({"e" : True})
+            cmds.addAttr( "{}.{}".format(item, attr_name) ,**edit_flag )
 
         else:
-            editFlag.update({ "ln" : attrName , "at" :"double" , "k" : True })
-            cmds.addAttr( item , **editFlag)
+            edit_flag.update({ "ln" : attr_name , "at" :"double" , "k" : True })
+            cmds.addAttr( item , **edit_flag)
 
-        self._inputDictValue(self.workPlan , item , paths = [dictPaths , "object"])
-        self._inputDictValue(self.workPlan , attrName , paths = [dictPaths , "attrName"])
-        self._inputDictValue(self.workPlan , min , paths = [dictPaths , "min"])
-        self._inputDictValue(self.workPlan , max , paths = [dictPaths , "max"])
+        self._input_dict_value(self.work_plan , item , paths = [dict_paths , "object"])
+        self._input_dict_value(self.work_plan , attr_name , paths = [dict_paths , "attr_name"])
+        self._input_dict_value(self.work_plan , min , paths = [dict_paths , "min"])
+        self._input_dict_value(self.work_plan , max , paths = [dict_paths , "max"])
 
 
 
-    def _getDictValue(self , dictData  , paths=None):
+    def _get_dict_value(self , dict_data  , paths=None):
         """중첩 dictionary에서 경로를 따라 값을 안전하게 조회한다.
 
         Args:
-            dictData (dict): 조회할 최상위 dictionary.
+            dict_data (dict): 조회할 최상위 dictionary.
             paths (list or tuple): 순서대로 따라갈 키 목록.
 
         Returns:
             object or None: 찾은 값. 자료형이 잘못되거나 경로가 없으면 None.
             빈 경로를 전달하면 입력 dictionary 자체를 반환한다.
         """
-        if not isinstance(dictData, dict):
+        if not isinstance(dict_data, dict):
             return None
         if paths is None:
             paths = []
         if not isinstance(paths, (tuple, list)):
             return None
 
-        dictValue = dictData
+        dict_value = dict_data
         for path in paths:
-            if not isinstance(dictValue, dict):
+            if not isinstance(dict_value, dict):
                 return None
-            if path not in dictValue:
+            if path not in dict_value:
                 return None
-            dictValue = dictValue[path]
+            dict_value = dict_value[path]
 
-        return dictValue   
+        return dict_value   
 
-    def _inputDictValue(self , dictData , item , paths = None):
+    def _input_dict_value(self , dict_data , item , paths = None):
         """중첩 dictionary 경로를 만들고 마지막 키에 값을 저장한다.
 
         Args:
-            dictData (dict): 수정할 최상위 dictionary.
+            dict_data (dict): 수정할 최상위 dictionary.
             item (object): 마지막 키에 저장할 값.
             paths (list or tuple): 하나 이상의 키로 구성된 저장 경로.
 
@@ -1297,34 +1297,34 @@ class bendManager():
         중간 키가 없으면 dictionary를 생성하며, 기존 중간 값이 dictionary가
         아니면 데이터 구조를 덮어쓰지 않고 ``ValueError``를 발생시킨다.
         """
-        if not isinstance(dictData, dict):
+        if not isinstance(dict_data, dict):
             return None
         if paths is None:
             paths = []
         if not isinstance(paths, (tuple, list)):
             return None
 
-        dictPath = dictData
+        dict_path = dict_data
         for path in paths[:-1]:
-            if path not in dictPath:
-                dictPath[path] = {}
+            if path not in dict_path:
+                dict_path[path] = {}
 
-            if not isinstance(dictPath[path], dict):
+            if not isinstance(dict_path[path], dict):
                 raise ValueError(
-                    u"> bendManager._inputDictValue : {} 는 dict 타입이 아닙니다.".format(path)
+                    u"> bendManager._input_dict_value : {} 는 dict 타입이 아닙니다.".format(path)
                 )
 
-            dictPath = dictPath[path]
+            dict_path = dict_path[path]
 
 
-        dictPath[paths[-1]] = item
+        dict_path[paths[-1]] = item
         if not paths:
             return None
-        return dictData
+        return dict_data
         
 
 
-    def _getMinusAxis(self , value):
+    def _get_minus_axis(self , value):
         """숫자의 방향을 1 또는 -1 부호 값으로 변환한다.
 
         Args:
@@ -1337,19 +1337,19 @@ class bendManager():
             ValueError: 숫자가 아닌 값이 전달된 경우.
         """
         if not isinstance(value , (int,float)):
-            raise ValueError(u"> bendManager._getMinusAxis : {} 는 float , int 타입만 가능합니다.".format(value)) 
-        returnValue = 1
+            raise ValueError(u"> bendManager._get_minus_axis : {} 는 float , int 타입만 가능합니다.".format(value)) 
+        return_value = 1
         if value < 0:
-            returnValue = -1
+            return_value = -1
 
-        return returnValue
+        return return_value
 
-    def _validate_vector(self , value , methodName , names):
+    def _validate_vector(self , value , method_name , names):
         """입력값이 숫자 세 개로 구성된 Vector인지 검증한다.
 
         Args:
             value (list or tuple): 검사할 Vector 값.
-            methodName (str): 오류 메시지에 표시할 호출 메서드 이름.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
             names (str): 오류 메시지에 표시할 인자 이름.
 
         Raises:
@@ -1358,128 +1358,128 @@ class bendManager():
         """
 
         if not isinstance(value , (list , tuple)):
-            raise ValueError(u"> bendManager.{} : {} 는 list, tuple 이어야합니다." .format(methodName , names))
+            raise ValueError(u"> bendManager.{} : {} 는 list, tuple 이어야합니다." .format(method_name , names))
 
         if not len(value) == 3:
-            raise ValueError(u"> bendManager.{} : {} 는 자료형 길이가 3이어야합니다. 현재 길이 {}.".format(methodName , names , len(value))  )
+            raise ValueError(u"> bendManager.{} : {} 는 자료형 길이가 3이어야합니다. 현재 길이 {}.".format(method_name , names , len(value))  )
 
         if not all(isinstance(element , (int , float)) and not isinstance(element , bool) for element in value  ):
-            raise ValueError(u"> bendManager.{} : {} 에 있는 모든 요소는 int , float 이어야합니다.".format(methodName , names))
+            raise ValueError(u"> bendManager.{} : {} 에 있는 모든 요소는 int , float 이어야합니다.".format(method_name , names))
         
         
         
 
     
 
-    def _jointRaise(self , joint , methodName , checkRegistered=True):
+    def _joint_raise(self , joint , method_name , check_registered=True):
         """Joint 존재 여부, 노드 타입과 등록 상태를 검증한다.
 
         Args:
             joint (str): 검사할 Maya 노드 이름.
-            methodName (str): 오류 메시지에 표시할 호출 메서드 이름.
-            checkRegistered (bool): True이면 ``workJoints`` 등록 여부도 확인한다.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            check_registered (bool): True이면 ``work_joints`` 등록 여부도 확인한다.
 
         Raises:
             ValueError: 노드가 없거나 Joint가 아니거나 등록되지 않은 경우.
         """
         if not cmds.objExists(joint ):
-            raise ValueError(u"> bendManager.{} : {} 는 존재하지않습니다." .format(methodName,joint))
+            raise ValueError(u"> bendManager.{} : {} 는 존재하지않습니다." .format(method_name,joint))
         if not cmds.objectType(joint) == "joint":
-            raise ValueError(u"> bendManager.{} : {} 는 joint 타입이 아닙니다." .format(methodName,joint))
-        if checkRegistered and joint not in self.workJoints:
-            raise ValueError(u"> bendManager.{} : {} 는 workJoints 변수에 등록되지않았습니다. defineJoint메서드를 통해 먼저 정의하십시오.".format(methodName , joint))
+            raise ValueError(u"> bendManager.{} : {} 는 joint 타입이 아닙니다." .format(method_name,joint))
+        if check_registered and joint not in self.work_joints:
+            raise ValueError(u"> bendManager.{} : {} 는 work_joints 변수에 등록되지않았습니다. define_joint메서드를 통해 먼저 정의하십시오.".format(method_name , joint))
 
-    def _existObjectRaise(self , item,  methodName , checkExist = True , checkStr = True):
+    def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
         """입력값의 문자열 여부와 Maya 객체 존재 여부를 선택적으로 검증한다.
 
         Args:
             item (object): 검사할 노드 이름, Plug 또는 일반 문자열.
-            methodName (str): 오류 메시지에 표시할 호출 메서드 이름.
-            checkExist (bool): True이면 ``cmds.objExists`` 검사를 수행한다.
-            checkStr (bool): True이면 문자열 자료형인지 확인한다.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            check_exist (bool): True이면 ``cmds.objExists`` 검사를 수행한다.
+            check_str (bool): True이면 문자열 자료형인지 확인한다.
 
         Raises:
             ValueError: 활성화된 검사 조건을 만족하지 못한 경우.
         """
 
-        if checkStr:
+        if check_str:
             if not isinstance(item, self.string_type):
-                raise ValueError(u"> bendManager.{} : {} 는 문자열 이어야합니다.."  .format(methodName,item))
-        if checkExist:
+                raise ValueError(u"> bendManager.{} : {} 는 문자열 이어야합니다.."  .format(method_name,item))
+        if check_exist:
             if not cmds.objExists(item ):
-                raise ValueError(u"> bendManager.{} : {} 는 존재하지않습니다." .format(methodName,item))
+                raise ValueError(u"> bendManager.{} : {} 는 존재하지않습니다." .format(method_name,item))
         
 
 
-    def _createDistance(self, names ,  startObject_n_attr , endObject_n_attr):
+    def _create_distance(self, names ,  start_object_n_attr , end_object_n_attr):
         """두 position Plug 사이의 거리를 측정하는 노드를 생성한다.
 
         Args:
             names (str): 생성할 distanceBetween 노드 이름.
-            startObject_n_attr (str): point1에 연결할 시작 Plug.
-            endObject_n_attr (str): point2에 연결할 종료 Plug.
+            start_object_n_attr (str): point1에 연결할 시작 Plug.
+            end_object_n_attr (str): point2에 연결할 종료 Plug.
 
         Returns:
             str: 생성된 distanceBetween 노드 이름.
 
         두 Plug는 생성 전에 존재 여부를 검사하며 연결에는 force 옵션을 사용한다.
         """
-        self._existObjectRaise(names , "_createDistance" , False , True)
-        for x in [startObject_n_attr , endObject_n_attr ]:
+        self._exist_object_raise(names , "_create_distance" , False , True)
+        for x in [start_object_n_attr , end_object_n_attr ]:
             if not cmds.objExists(x):
-                raise ValueError(u"> bendManager._createDistance : {} 는 존재하지않습니다." .format(x))
+                raise ValueError(u"> bendManager._create_distance : {} 는 존재하지않습니다." .format(x))
 
-        nodeFlag = {}
+        node_flag = {}
         if isinstance(names, self.string_type):
-            nodeFlag["n"] = names
-        node = cmds.createNode("distanceBetween" , **nodeFlag)
-        cmds.connectAttr(startObject_n_attr , node + ".point1" ,f =1)
-        cmds.connectAttr(endObject_n_attr , node + ".point2" ,f =1)
+            node_flag["n"] = names
+        node = cmds.createNode("distanceBetween" , **node_flag)
+        cmds.connectAttr(start_object_n_attr , node + ".point1" ,f =1)
+        cmds.connectAttr(end_object_n_attr , node + ".point2" ,f =1)
 
         return node
 
 
 
-    def _createPocif(self , names, targetObject , parameter , curveObject , TurnOnPercentage=True ):
+    def _create_pocif(self , names, target_object , parameter , curve_object , turn_on_percentage=True ):
         """커브의 지정 파라미터 위치를 출력하는 POCI 노드를 생성한다.
 
         Args:
             names (str): 생성할 pointOnCurveInfo 노드 이름.
-            targetObject (str): 존재 여부를 검증할 대상 객체.
+            target_object (str): 존재 여부를 검증할 대상 객체.
             parameter (float): 설정할 커브 파라미터.
-            curveObject (str): NURBS curve Transform 또는 Shape.
-            TurnOnPercentage (bool): True이면 0~1 정규화 파라미터를 사용한다.
+            curve_object (str): NURBS curve Transform 또는 Shape.
+            turn_on_percentage (bool): True이면 0~1 정규화 파라미터를 사용한다.
 
         Returns:
             str: 생성된 pointOnCurveInfo 노드 이름.
         """
-        self._existObjectRaise(names , "_createPocif" , False , True)
-        self._existObjectRaise(targetObject , "_createPocif")
+        self._exist_object_raise(names , "_create_pocif" , False , True)
+        self._exist_object_raise(target_object , "_create_pocif")
         if not isinstance(parameter , (int , float)):
-            raise ValueError(u"> bendManager._createPocif : parameter {} 는 int , float 타입이 아닙니다.")
-        if self._defineShape(curveObject) is None:
-            raise ValueError(u"> bendManager._createPocif : curveObject {} 는 존재하지 않거나 curve가 아닙니다.")
+            raise ValueError(u"> bendManager._create_pocif : parameter {} 는 int , float 타입이 아닙니다.")
+        if self._define_shape(curve_object) is None:
+            raise ValueError(u"> bendManager._create_pocif : curve_object {} 는 존재하지 않거나 curve가 아닙니다.")
 
         
-        pocifDict = {}
+        pocif_dict = {}
         if isinstance(names, self.string_type):
-            pocifDict["n"] = names
-        #parameter = self._getParam(targetObject , curveObject , TurnOnPercentage)
-        node = cmds.createNode('pointOnCurveInfo', **pocifDict)
+            pocif_dict["n"] = names
+        #parameter = self._get_param(target_object , curve_object , turn_on_percentage)
+        node = cmds.createNode('pointOnCurveInfo', **pocif_dict)
         
-        cmds.setAttr(node + ".turnOnPercentage" , TurnOnPercentage )
+        cmds.setAttr(node + ".turnOnPercentage" , turn_on_percentage )
         cmds.setAttr(node + ".parameter" , parameter)
 
-        cmds.connectAttr(self._defineShape(curveObject) + ".worldSpace[0]" , node + ".inputCurve" , f=1 )
+        cmds.connectAttr(self._define_shape(curve_object) + ".worldSpace[0]" , node + ".inputCurve" , f=1 )
         return node
 
 
-    def _getParam(self ,targetObject , curveObject , normalized= False ):
+    def _get_param(self ,target_object , curve_object , normalized= False ):
         """객체 월드 위치에 가장 가까운 커브 파라미터를 계산한다.
 
         Args:
-            targetObject (str): 위치를 조회할 Maya 객체.
-            curveObject (str): 검색할 NURBS curve Transform 또는 Shape.
+            target_object (str): 위치를 조회할 Maya 객체.
+            curve_object (str): 검색할 NURBS curve Transform 또는 Shape.
             normalized (bool): True이면 커브의 min/max 범위를 0~1로 정규화한다.
 
         Returns:
@@ -1488,44 +1488,44 @@ class bendManager():
         계산용 nearestPointOnCurve 노드는 임시로 생성하며 성공 또는 실패와
         관계없이 finally 블록에서 삭제한다.
         """
-        self._existObjectRaise(targetObject , "_getParam")
-        if self._defineShape(curveObject) is None:
-            raise ValueError(u"> bendManager._getParam : {} 는 존재하지 않거나 curve가 아닙니다.".format(curveObject))
+        self._exist_object_raise(target_object , "_get_param")
+        if self._define_shape(curve_object) is None:
+            raise ValueError(u"> bendManager._get_param : {} 는 존재하지 않거나 curve가 아닙니다.".format(curve_object))
         
-        getParameter = None
-        curve = self._defineShape(curveObject)
+        get_parameter = None
+        curve = self._define_shape(curve_object)
         
 
         
-        getPos = cmds.xform(targetObject , ws =1 , q =1 , t =1)
-        nearestNode = cmds.createNode("nearestPointOnCurve" )
+        get_pos = cmds.xform(target_object , ws =1 , q =1 , t =1)
+        nearest_node = cmds.createNode("nearestPointOnCurve" )
         try:
             
-            cmds.setAttr(nearestNode + ".inPosition", getPos[0], getPos[1], getPos[2], type="double3")
-            cmds.connectAttr( curve + ".worldSpace[0]" ,nearestNode + ".inputCurve" , f=1 )
-            getParameter = cmds.getAttr(nearestNode + ".parameter")
+            cmds.setAttr(nearest_node + ".inPosition", get_pos[0], get_pos[1], get_pos[2], type="double3")
+            cmds.connectAttr( curve + ".worldSpace[0]" ,nearest_node + ".inputCurve" , f=1 )
+            get_parameter = cmds.getAttr(nearest_node + ".parameter")
             if normalized:
-                minParameter = cmds.getAttr( curve +   ".minValue")
-                maxParameter = cmds.getAttr( curve +   ".maxValue")
-                paramRange = maxParameter -minParameter
-                if abs(paramRange) < 1e-10: #1e-10 =  0.0000000001
-                        raise ValueError(u"> bendManager._getParam : 유효하지 않은 커브 파라미터 범위입니다.")
+                min_parameter = cmds.getAttr( curve +   ".minValue")
+                max_parameter = cmds.getAttr( curve +   ".maxValue")
+                param_range = max_parameter -min_parameter
+                if abs(param_range) < 1e-10: #1e-10 =  0.0000000001
+                        raise ValueError(u"> bendManager._get_param : 유효하지 않은 커브 파라미터 범위입니다.")
 
-                getParameter = (getParameter - minParameter) / paramRange
+                get_parameter = (get_parameter - min_parameter) / param_range
 
         finally:
-            if cmds.objExists(nearestNode):
-                cmds.delete(nearestNode)
+            if cmds.objExists(nearest_node):
+                cmds.delete(nearest_node)
 
-        return getParameter
+        return get_parameter
 
 
-    def _defineShape(self , item , objType ="nurbsCurve" ):
+    def _define_shape(self , item , obj_type ="nurbsCurve" ):
         """입력 노드에서 지정 타입의 non-intermediate Shape을 찾는다.
 
         Args:
             item (str): Shape 자체 또는 Shape을 소유한 Transform 이름.
-            objType (str): 찾을 Maya 노드 타입. 기본값은 nurbsCurve.
+            obj_type (str): 찾을 Maya 노드 타입. 기본값은 nurbsCurve.
 
         Returns:
             str or None: 조건에 맞는 첫 번째 Shape의 전체 경로 또는 None.
@@ -1534,44 +1534,44 @@ class bendManager():
             return None
 
         # item 자체가 nurbsCurve shape인 경우
-        if cmds.nodeType(item) == objType:
+        if cmds.nodeType(item) == obj_type:
             return item
         shapes = cmds.listRelatives(item, s=True, ni=True, f=True) or []
         
         for shape in shapes:
-            if cmds.nodeType(shape) == objType:
+            if cmds.nodeType(shape) == obj_type:
                 return shape
 
         return None
 
 
-    def _createCurve(self , cvList, degree=3, curveName=None, keepRange=False):
+    def _create_curve(self , cv_list, degree=3, curve_name=None, keep_range=False):
         """3차원 좌표 목록으로 NURBS 커브를 만들고 지정 차수로 리빌드한다.
 
         Args:
-            cvList (list): ``[(x, y, z), ...]`` 형식의 CV 좌표 목록.
+            cv_list (list): ``[(x, y, z), ...]`` 형식의 CV 좌표 목록.
             degree (int): 최종 커브 차수. CV 수는 최소 ``degree + 1``이어야 한다.
-            curveName (str, optional): 생성할 커브 Transform 이름.
-            keepRange (bool): 리빌드할 때 기존 파라미터 범위를 유지할지 여부.
+            curve_name (str, optional): 생성할 커브 Transform 이름.
+            keep_range (bool): 리빌드할 때 기존 파라미터 범위를 유지할지 여부.
 
         Returns:
             str: 생성된 NURBS curve Transform 이름.
 
-        생성된 커브 Shape은 즉시 ``workPlan['curve']``에 등록된다. degree가
+        생성된 커브 Shape은 즉시 ``work_plan['curve']``에 등록된다. degree가
         1 이하인 경우 Control Point를 유지하고, 그보다 크면 리빌드한다.
         """
-        if len(cvList) < degree + 1:
-            raise ValueError( u"> bendManager._createCurve : CV 개수가 degree에 비해 부족합니다.")
+        if len(cv_list) < degree + 1:
+            raise ValueError( u"> bendManager._create_curve : CV 개수가 degree에 비해 부족합니다.")
         
 
 
 
-        attrsDict = {"n": curveName} if curveName else {}
-        spans = len(cvList) - degree
-        curveItrm = cmds.curve(p=cvList, d=1, **attrsDict)
-        keepControlPoints = (degree <= 1)
-        curve = cmds.rebuildCurve(curveItrm, d=degree, s=spans, kcp=keepControlPoints, kr=keepRange, rpo=1, ch=0)[0]
-        self.workPlan["curve"] = self._defineShape(curve)
+        attrs_dict = {"n": curve_name} if curve_name else {}
+        spans = len(cv_list) - degree
+        curve_itrm = cmds.curve(p=cv_list, d=1, **attrs_dict)
+        keep_control_points = (degree <= 1)
+        curve = cmds.rebuildCurve(curve_itrm, d=degree, s=spans, kcp=keep_control_points, kr=keep_range, rpo=1, ch=0)[0]
+        self.work_plan["curve"] = self._define_shape(curve)
         return curve
 
 
@@ -1588,14 +1588,14 @@ pattern = re.compile(r"([L:R]_)([a-zA-Z]+)([0-9_]+)(_Bend)")
 first_joint = selects[0]
 
 bendManager = bendManager()
-curves = bendManager._createCurve(pos ,3 , None )
+curves = bendManager._create_curve(pos ,3 , None )
 
-bendManager.defineCurve(curves)
+bendManager.define_curve(curves)
 
-bendManager.setScaleDefault("L_hip_scaleDefault")
-bendManager.setStretchAttr(first_joint , "stretch" , "L_stretchAttr_bend_setRange" , 0 , 1)
-bendManager.setVolumeAttr(first_joint , "volume" , "L_volumeAttr_bend_setRenge" , 0 ,1 )
-bendManager.setVolumeOffsetAttr(first_joint , "volumeOffset")
+bendManager.set_scale_default("L_hip_scaleDefault")
+bendManager.set_stretch_attr(first_joint , "stretch" , "L_stretchAttr_bend_setRange" , 0 , 1)
+bendManager.set_volume_attr(first_joint , "volume" , "L_volumeAttr_bend_setRenge" , 0 ,1 )
+bendManager.set_volume_offset_attr(first_joint , "volumeOffset")
 
 for i, jnt in enumerate(selects):
     matchs = None
@@ -1607,12 +1607,12 @@ for i, jnt in enumerate(selects):
     if matchs is None:
         continue
 
-    bendManager.defineJoint(jnt)
-    bendManager.setJoint_axisPlan(jnt , "Y" , [ "X" , "Z"])
-    bendManager.setJoint_lengthPlan(jnt )
-    bendManager.setJoint_pointOnCurveinfoPlan(jnt , matchs + "_pointOnCurveinfo")
+    bendManager.define_joint(jnt)
+    bendManager.set_joint_axis_plan(jnt , "Y" , [ "X" , "Z"])
+    bendManager.set_joint_length_plan(jnt )
+    bendManager.set_joint_point_on_curve_info_plan(jnt , matchs + "_pointOnCurveinfo")
     if not i == 0:
-            bendManager.setJoint_ratioPlan(
+            bendManager.set_joint_ratio_plan(
                 jnt , 
                 matchs + "_scaling_multiplyDivide",
                 matchs + "_ratio_multiplyDivide",
@@ -1622,7 +1622,7 @@ for i, jnt in enumerate(selects):
             )
     
     if 0 <  i < len(selects)-1:
-        bendManager.setJoint_volumePlan(
+        bendManager.set_joint_volume_plan(
             jnt ,
             matchs + "_volume_div_multiplyDivide",
             matchs + "_volume_power_multiplyDivide",
