@@ -1196,6 +1196,27 @@ class ikManager():
     def set_stretch_distance(self , names , start_locater , end_locater ):
         method_name = "set_stretch_distance"
         self._exist_object_raise(names,method_name , False , True)
+        start_locator_var = None
+        end_locator_var = None
+
+        for  i , item in enumerate[start_locater , end_locater]:
+            shp = self.define_shape(item)
+            if shp is None:
+                raise ValueError(u">ikManager.{} : {}는 로케이터 이어야합니다." .format(method_name , item))
+            if i == 0:
+                start_locator_var = shp
+            else:
+                end_locator_var = shp
+
+        stretch_distance = 
+
+
+                
+
+            
+
+
+
 
 
 
