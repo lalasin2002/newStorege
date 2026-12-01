@@ -607,7 +607,10 @@ class ikManager():
         self.axis = ["X" , "Y" , "Z" , "x" , "y" , "z"]
         self.work_plan = {
             "scale_default" : None,
-            "pv_point" : None,
+            "pv_point" : {
+                "name" : None,
+                "pv_constraint" : None
+            },
             "ctrl" : None ,
             "ik_handles" : {},
             "joints" : {},
@@ -664,19 +667,28 @@ class ikManager():
             "distance" : {
                     "stretch_distance" : {
                         "name" : None,
+                        "transform" : None,
                         "start_locator" : None,
-                        "end_locator" : None
+                        "start_transform" : None,
+                        "end_locator" : None,
+                        "end_transform" : None
                     },
                     "start_pv_distance" : {
                         "name" : None,
+                        "transform" : None,
                         "start_locator" : None,
-                        "end_locator" : None
+                        "start_transform" : None,
+                        "end_locator" : None,
+                        "end_transform" : None
                         },
 
                     "end_pv_distance" : {
                         "name" : None,
+                        "transform" : None,
                         "start_locator" : None,
-                        "end_locator" : None
+                        "start_transform" : None,
+                        "end_locator" : None,
+                        "end_transform" : None
                         },
                     "joint_total_length" : None,
             
@@ -716,8 +728,9 @@ class ikManager():
             "start_joint" : None,
             "end_joint" : None
         }
+        self.ikType = ["ikRPsolver" , "ikSCsolver"]
 
-
+    #-------------------------------------define
     def define_ctrl(self, name):
         method_name = "define_ctrl"
         self._exist_object_raise(name , method_name, True , True)
@@ -749,6 +762,119 @@ class ikManager():
             raise
 
 
+    def define_total_joint_length(self, start_joint=None, end_joint=None, set_length=None):
+        method_name = "define_total_joint_length"
+
+        if set_length is not None:
+            self._float_raise(set_length, method_name)
+            if set_length < 0:
+                raise ValueError(
+                    u">ikManager.{} : set_length는 0 이상이어야 합니다.".format(method_name)
+                )
+            return_length = set_length
+        else:
+            if (start_joint is None) != (end_joint is None):
+                raise ValueError(
+                    u">ikManager.{} : start_joint와 end_joint를 함께 지정해야 합니다."
+                    .format(method_name)
+                )
+
+            if start_joint is None:
+                ik_handles = self.work_plan["ik_handles"]
+                if len(ik_handles) != 1:
+                    raise ValueError(
+                        u">ikManager.{} : start_joint와 end_joint를 직접 지정해야 합니다."
+                        .format(method_name)
+                    )
+                ik_work_plan = next(iter(ik_handles.values()))
+                define_start = ik_work_plan["start_joint"]
+                define_end = ik_work_plan["end_joint"]
+            else:
+                define_start = start_joint
+                define_end = end_joint
+
+            for joint in (define_start, define_end):
+                self._joint_raise(joint, method_name, True)
+
+            work_joints = self._get_joint_chains(method_name, define_start, define_end)
+            return_length = sum(
+                self._get_distance_between_objects(old_joint, work_joint, method_name)
+                for old_joint, work_joint in zip(work_joints, work_joints[1:])
+            )
+
+        self.work_plan["distance"]["joint_total_length"] = return_length
+        return return_length
+
+    def define_stretchScaling_node(self , node_name ):
+        method_name = "define_stretchScaling_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["scaling_node"] = node_name
+
+    def define_stretchRatio_node(self , node_name ):
+        method_name = "define_stretchRatio_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["ratio_node"] = node_name
+
+
+
+    def define_stretchBlend_node(self , node_name ):
+        method_name = "define_stretchBlend_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["stretch_blend_node"] = node_name
+
+    def define_pvStretchBlend_node(self , node_name ):
+        method_name = "define_pvStretchBlend_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["pv_stretch_blend_node"] = node_name
+
+    def define_volumeBlend_node(self , node_name ):
+        method_name = "define_volumeBlend_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["volume_blend_node"] = node_name
+
+
+    def define_volumeDivide_node(self , node_name ):
+        method_name = "define_volumeDivide_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["volume_divide_node"] = node_name
+
+    def define_volumePower_node(self , node_name ):
+        method_name = "define_volumePower_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["volume_power_node"] = node_name
+
+
+    def define_volumeOffset_node(self , node_name ):
+        method_name = "define_volumeOffset_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        self.work_plan["core_node"]["volume_offset_node"] = node_name
+        
+
+    def define_stretchCondition_node(self , node_name ,operation  =3):
+        method_name = "define_stretchCondition_node"
+        self._exist_object_raise(node_name , method_name  , False , True)
+        if not isinstance(operation , int):
+            raise ValueError(u"u>ikManager.{} : operation는 int만 입력가능합니다.".format( method_name))
+
+        self.work_plan["core_node"]["volume_offset_node"]["name"] = node_name
+        self.work_plan["core_node"]["volume_offset_node"]["operation"] = node_name
+
+    def define_shape(self , item , obj_type ="locator" ):
+        if not cmds.objExists(item):
+            return None
+
+        # item 자체가 nurbsCurve shape인 경우
+        if cmds.nodeType(item) == obj_type:
+            return item
+        shapes = cmds.listRelatives(item, s=True, ni=True, f=True) or []
+        
+        for shape in shapes:
+            if cmds.nodeType(shape) == obj_type:
+                return shape
+
+        return None
+
+    #-------------------------------------set
     def set_joint_axis(self , joint_object , primary_axis , other_axis = None , auto_set_other = True):
         pre_method_name = "set_joint_axis"
 
@@ -834,7 +960,7 @@ class ikManager():
         )
 
         return set_length
-
+    
     def set_joint_node(self , joint_object , output_node_name , slider_node_name = None):
         method_name = "set_joint_node"
         self._joint_raise(joint_object , method_name , True)
@@ -849,8 +975,6 @@ class ikManager():
         }
 
         self.work_plan["joints"][joint_object].update(data)
-
-
 
     def set_joint_function(self, joint_object , stretch = False , volume = False , slider = False ):
         method_name = "set_joint_function"
@@ -873,6 +997,183 @@ class ikManager():
 
         self.work_plan["joints"][joint_object].update(data)
 
+    def set_connect_slider_to_joint(self , attr_name , joint_object):
+        method_name = "set_connect_slider_to_joint"
+        self._exist_object_raise(attr_name, method_name , False , True )
+
+        if not attr_name in  self.work_plan["slider_attr_plan"]:
+            raise ValueError(u">ikManager.{} : attr_names : {}는 작업계획에 없습니다." .format(method_name , attr_name))
+        self._joint_raise(joint_object , method_name , True)
+
+        get_work_joints = self.work_plan["slider_attr_plan"][attr_name]["destination_joint"]
+        if joint_object not in get_work_joints:
+            get_work_joints.append(joint_object)
+
+        get_work_joints = list(set(get_work_joints))
+
+        self.work_plan["slider_attr_plan"][attr_name]["destination_joint"]= get_work_joints
+
+    def set_scale_default(self , names , scale_attr = ".scaleX" , default_name ="scale_default" ):
+        method_name = "set_scale_default"
+        scale_default = None
+        if names and cmds.objExists(names + scale_attr):
+            self._exist_object_raise(names , "set_scale_default" , False , True)
+            scale_default = names
+        else:
+            scale_default = cmds.createNode("transform" , n =default_name  )
+
+        self.work_plan["scale_default"] = scale_default + scale_attr
+        return scale_default
+
+
+
+    def set_pv_point(self , names , pos = None , pv_constraint = None):
+        method_name = "define_pv_point"
+        self._exist_object_raise(names , method_name , False , True)
+
+        if pos is not None:
+            if pos and not isinstance(pos ,(list,tuple) ):
+                raise ValueError(u">ikManager.{} : pos 는 리스트 , 혹은 튜플만 입력해야합니다." .format(method_name))
+            if not len(pos) == 3:
+                raise ValueError(u">ikManager.{} : pos 의 요소 숫자는 3이어야 합니다." .format(method_name))
+            if not all( isinstance(element , (int , float)) for element in pos   ) :
+                raise ValueError(u">ikManager.{} : pos 의 요소는 int , float 만 입력해야합니다." .format(method_name))
+        if pv_constraint:
+            self._exist_object_raise(pv_constraint , method_name , True , True )
+            if not cmds.objectType(pv_constraint) == "ikHandle":
+                raise ValueError(u">ikManager.{} : {}는 ikHandle 타입이어야합니다." .format(method_name , pv_constraint))
+            else:
+                self.work_plan["pv_point"]["pv_constraint"] = pv_constraint
+    
+
+        if cmds.objExists(names):
+            self.work_plan["pv_point"]["name"] = names
+        else:
+            self.work_plan["pv_point"]["name"] = cmds.spaceLocator(n = names)[0]
+
+
+
+        if pos is not None:
+            cmds.xform(self.work_plan["pv_point"]["name"], ws=True, t=pos)
+
+    def set_ikHandle(self , names , start_joint , end_joint , set_type = "ikRPsolver", add_flag = None):
+        method_name = "set_ikHandle"
+        self.ikType = ["ikRPsolver" , "ikSCsolver"]
+        self._exist_object_raise(names , method_name , False , True)
+        check_task = [("start_joint" , start_joint),("end_joint" ,end_joint )]
+
+        for varname , joint in check_task:
+            self._joint_raise(joint ,method_name , True )
+
+        self._check_joint_descendant(method_name , start_joint , end_joint)
+
+        if set_type not in self.ikType:
+            raise ValueError(u">ikManager.{} : set_type 는 {} 중 하나이어야합니다." .format(method_name , check_task))
+        if add_flag is not None and not isinstance(add_flag , dict):
+            raise ValueError(u">ikManager.{} : add_flag 는 dict 타입이어야합니다." .format(method_name ))
+
+        ik_flag = {
+            "n" : names,
+            "sol" : set_type,
+            "sj" : start_joint,
+            "ee" : end_joint
+        }
+        if add_flag:
+            reserved_flags = {"n", "name", "sol", "solver", "sj", "startJoint", "ee", "endEffector"}
+            conflicting_flags = reserved_flags.intersection(add_flag)
+            if conflicting_flags:
+                raise ValueError(
+                    u"> ikManager.{} : add_flag에서 지정할 수 없는 옵션입니다: {}"
+                    .format(method_name, ", ".join(sorted(conflicting_flags)))
+                )
+            ik_flag.update(add_flag)
+
+
+        ik_data = cmds.ikHandle(**ik_flag)
+        ik_handle = ik_data[0]
+        ik_effector = ik_data[1]
+
+        ik_work_plan = self.ik_plan.copy()
+        ik_work_plan["name"] = ik_handle 
+        ik_work_plan["effector"] = ik_effector
+        ik_work_plan["type"] = set_type
+        ik_work_plan["start_joint" ] = start_joint
+        ik_work_plan["end_joint"] = end_joint
+        self.work_plan["ik_handles"].update({ik_handle  : ik_work_plan })
+
+    def set_locator(self, names , object_or_pos = None ):
+        method_name = "set_locator"
+        self._exist_object_raise(names,method_name , False , True)
+        pos_t = None
+
+        if object_or_pos:
+            if cmds.objExists(object_or_pos):
+                pos_t = cmds.xform(ws =1 , q =1 , t =1)
+            if isinstance(object_or_pos ,(list,tuple) ):
+                if not len(object_or_pos) == 3:
+                    raise ValueError(u">ikManager.{} : {} 의 요소 숫자는 3이어야 합니다." .format(method_name , object_or_pos))
+                if not all( isinstance(element , (int , float)) for element in object_or_pos ) :
+                    raise ValueError(u">ikManager.{} : {} 의 요소는 int , float 만 입력해야합니다." .format(method_name , object_or_pos))
+                pos_t = object_or_pos
+
+        locator = cmds.spaceLocator(n = names)[0]
+
+        if pos_t:
+            cmds.xform(locator , ws =1 , t =pos_t)
+
+        return locator
+
+
+
+    def set_stretch_distance(self , names , start_locater , end_locater ):
+        self._set_distance_plan("stretch_distance", names, start_locater, end_locater)
+
+    def set_start_pv_distance(self , names , start_locater , end_locater ):
+        """시작 locator에서 PV locator까지의 거리를 설정한다."""
+        self._set_distance_plan("start_pv_distance", names, start_locater, end_locater)
+        
+    def set_end_pv_distance(self , names , start_locater , end_locater ):
+        """PV locator에서 끝 locator까지의 거리를 설정한다."""
+        self._set_distance_plan("end_pv_distance", names, start_locater, end_locater)
+
+    #------------------------------------------------------------------------get
+    def get_correct_pv_pos(self , start_pos , middle_pos , end_pos , scalar = 1):
+        method_name = "get_correct_pv_pos"
+
+        for varname , vector in [("start_pos" , start_pos) , ("middle_pos" , middle_pos) , ("end_pos" , end_pos)]:
+            if not isinstance(vector ,(list,tuple) ):
+                raise ValueError(u">ikManager.{} : {} 는 리스트 , 혹은 튜플만 입력해야합니다." .format(method_name , varname))
+            if not len(vector) == 3:
+                raise ValueError(u">ikManager.{} : {} 의 요소 숫자는 3이어야 합니다." .format(method_name , varname))
+            if not all( isinstance(element , (int , float)) for element in vector ) :
+                raise ValueError(u">ikManager.{} : {} 의 요소는 int , float 만 입력해야합니다." .format(method_name , varname))
+        
+        if not isinstance(scalar , (int , float)):
+            raise ValueError(u">ikManager.{} : scalar 값은 int , float 만 입력해야합니다.")
+        
+        start_vector = om.MVector(*start_pos)
+        middle_vector = om.MVector(*middle_pos)
+        end_vector = om.MVector(*end_pos)
+
+        end_diff_vector = end_vector - start_vector
+        middle_diff_vector = middle_vector - start_vector
+
+        dot_product = end_diff_vector * middle_diff_vector
+
+        project_length = float(dot_product)/ float(end_diff_vector.length())
+
+        unit_end_diff_vector = end_diff_vector.normal()
+
+        project_vector = unit_end_diff_vector * project_length
+
+        project_pos = start_vector + project_vector
+
+        pv_direction = middle_vector - project_pos
+        correct_pv_vector = (pv_direction * scalar) + middle_vector
+        correct_pv_pos = [correct_pv_vector.x , correct_pv_vector.y , correct_pv_vector.z]
+        return correct_pv_pos
+
+    #------------------------------------------------------------------------add
     def add_stretch_attr(self , target , attr_name, set_range_node_name , min =0 , max = 10  ):
         method_name = "add_stretch_attr"
 
@@ -910,7 +1211,6 @@ class ikManager():
         }
 
         self.work_plan["pv_stretch_attr"].update(data)
-
 
     def add_volume_attr(self , target , attr_name ,set_range_node_name , min =0 , max = 10  ):
         method_name = "add_volume_attr"
@@ -964,7 +1264,6 @@ class ikManager():
 
         self.work_plan["volume_offset_attr"].update(data)
 
-
     def add_slider_attr(self ,  target , attr_name  , set_range_node_name = None , min = None , max = None ,result_max = None):
         
         method_name = "add_slider_attr"
@@ -995,225 +1294,59 @@ class ikManager():
         copy_plan = self._copy_data(self.slider_attr_plan)
         copy_plan.update(data)
         self.work_plan["slider_attr_plan"][attr_name] = copy_plan
+
+    #------------------------------------------------------------------------check
+
+    def check_scaling(self ,run_print = True):
+        method_name = "check_scaling"
+        scaleDefault = self.work_plan.get("scale_default")
+        scaling_node = self.work_plan["core_node"].get("scaling_node")
+        string = ""
+        string += self._check_item(scaleDefault,method_name, True , True , True ,False )
+        string += self._check_item(scaling_node,method_name, True , True , True ,False )
+        #self._exist_object_raise(scaling_node, method_name , False , True)
+
+        if run_print:
+            print (string)
+
+        return string
         
 
-    def set_connect_slider_to_joint(self , attr_name , joint_object):
-        method_name = "set_connect_slider_to_joint"
-        self._exist_object_raise(attr_name, method_name , False , True )
+    def check_ikhandle(self,run_print = True):
+        method_name = "check_ikhandle"
+        pv_data = self.work_plan.get("pv_point")
+        ik_datas = self.work_plan.get("ik_handles")
+        string = ""
+        if pv_data:
+            pv = pv_data["name"]
+            pv_constraint = pv_data["pv_constraint"]
 
-        if not attr_name in  self.work_plan["slider_attr_plan"]:
-            raise ValueError(u">ikManager.{} : attr_names : {}는 작업계획에 없습니다." .format(method_name , attr_name))
-        self._joint_raise(joint_object , method_name , True)
+            string += self._check_item(pv , method_name , True , True , True , False)
+            string += self._check_item(pv_constraint , method_name , True , True , True , False )
 
-        get_work_joints = self.work_plan["slider_attr_plan"][attr_name]["destination_joint"]
-        if joint_object not in get_work_joints:
-            get_work_joints.append(joint_object)
+        if ik_datas:
+            for ik_data in ik_datas:
+                for _ , value in ik_data.items():
+                    
+                    if value == "type":
+                        string += self._check_item(value, method_name , True , False , False, False )
+                        if not value in self.ikType:
+                            string += u">ikManager.{} : {} 는 {} 중 하나이어야 합니다.\n" .format(method_name , value , self.ikType) 
+                            ik_type = value
+                    else:
+                        string += self._check_item(value, method_name , True , True , True , False )
 
-        get_work_joints = list(set(get_work_joints))
+                    if value == pv_data["pv_constraint"]:
+                        if ik_type == "ikSCsolver":
+                            string += u">ikManager.{} : poleVector_constraint 에 있어 ik_type 은 ikRPsolver 이어야합니다.\n"
 
-        self.work_plan["slider_attr_plan"][attr_name]["destination_joint"]= get_work_joints
+        if run_print:
+            print (string)
 
-    def set_scale_default(self , names , scale_attr = ".scaleX" , default_name ="scale_default" ):
-        method_name = "set_scale_default"
-        scale_default = None
-        if names and cmds.objExists(names + scale_attr):
-            self._exist_object_raise(names , "set_scale_default" , False , True)
-            scale_default = names
-        else:
-            scale_default = cmds.createNode("transform" , n =default_name  )
-
-        self.work_plan["scale_default"] = scale_default + scale_attr
-        return scale_default
-
-    def set_pv_point(self , names , pos = None):
-        method_name = "define_pv_point"
-        self._exist_object_raise(names , method_name , False , True)
-
-        if pos is not None:
-            if pos and not isinstance(pos ,(list,tuple) ):
-                raise ValueError(u">ikManager.{} : pos 는 리스트 , 혹은 튜플만 입력해야합니다." .format(method_name))
-            if not len(pos) == 3:
-                raise ValueError(u">ikManager.{} : pos 의 요소 숫자는 3이어야 합니다." .format(method_name))
-            if not all( isinstance(element , (int , float)) for element in pos   ) :
-                raise ValueError(u">ikManager.{} : pos 의 요소는 int , float 만 입력해야합니다." .format(method_name))
-
-        if cmds.objExists(names):
-            self.work_plan["pv_point"] = names
-        else:
-            self.work_plan["pv_point"] = cmds.spaceLocator(n = names)[0]
-
-        if pos is not None:
-            cmds.xform(self.work_plan["pv_point"], ws=True, t=pos)
-    
-    def get_correct_pv_pos(self , start_pos , middle_pos , end_pos , scalar = 1):
-        method_name = "get_correct_pv_pos"
-
-        for varname , vector in [("start_pos" , start_pos) , ("middle_pos" , middle_pos) , ("end_pos" , end_pos)]:
-            if not isinstance(vector ,(list,tuple) ):
-                raise ValueError(u">ikManager.{} : {} 는 리스트 , 혹은 튜플만 입력해야합니다." .format(method_name , varname))
-            if not len(vector) == 3:
-                raise ValueError(u">ikManager.{} : {} 의 요소 숫자는 3이어야 합니다." .format(method_name , varname))
-            if not all( isinstance(element , (int , float)) for element in vector ) :
-                raise ValueError(u">ikManager.{} : {} 의 요소는 int , float 만 입력해야합니다." .format(method_name , varname))
-        
-        if not isinstance(scalar , (int , float)):
-            raise ValueError(u">ikManager.{} : scalar 값은 int , float 만 입력해야합니다.")
-        
-        start_vector = om.MVector(*start_pos)
-        middle_vector = om.MVector(*middle_pos)
-        end_vector = om.MVector(*end_pos)
-
-        end_diff_vector = end_vector - start_vector
-        middle_diff_vector = middle_vector - start_vector
-
-        dot_product = end_diff_vector * middle_diff_vector
-
-        project_length = float(dot_product)/ float(end_diff_vector.length())
-
-        unit_end_diff_vector = end_diff_vector.normal()
-
-        project_vector = unit_end_diff_vector * project_length
-
-        project_pos = start_vector + project_vector
-
-        pv_direction = middle_vector - project_pos
-        correct_pv_vector = (pv_direction * scalar) + middle_vector
-        correct_pv_pos = [correct_pv_vector.x , correct_pv_vector.y , correct_pv_vector.z]
-        return correct_pv_pos
-
-    def set_ikHandle(self , names , start_joint , end_joint , set_type = "ikRPsolver", add_flag = None):
-        method_name = "set_ikHandle"
-        check_types = ["ikRPsolver" , "ikSCsolver"]
-        self._exist_object_raise(names , method_name , False , True)
-        check_task = [("start_joint" , start_joint),("end_joint" ,end_joint )]
-
-        for varname , joint in check_task:
-            self._joint_raise(joint ,method_name , True )
-
-        self._check_joint_descendant(method_name , start_joint , end_joint)
-
-        if set_type not in check_types:
-            raise ValueError(u">ikManager.{} : set_type 는 {} 중 하나이어야합니다." .format(method_name , check_task))
-        if add_flag is not None and not isinstance(add_flag , dict):
-            raise ValueError(u">ikManager.{} : add_flag 는 dict 타입이어야합니다." .format(method_name ))
-
-        ik_flag = {
-            "n" : names,
-            "sol" : set_type,
-            "sj" : start_joint,
-            "ee" : end_joint
-        }
-        if add_flag:
-            reserved_flags = {"n", "name", "sol", "solver", "sj", "startJoint", "ee", "endEffector"}
-            conflicting_flags = reserved_flags.intersection(add_flag)
-            if conflicting_flags:
-                raise ValueError(
-                    u"> ikManager.{} : add_flag에서 지정할 수 없는 옵션입니다: {}"
-                    .format(method_name, ", ".join(sorted(conflicting_flags)))
-                )
-            ik_flag.update(add_flag)
-
-
-        ik_data = cmds.ikHandle(**ik_flag)
-        ik_handle = ik_data[0]
-        ik_effector = ik_data[1]
-
-        ik_work_plan = self.ik_plan.copy()
-        ik_work_plan["name"] = ik_handle 
-        ik_work_plan["effector"] = ik_effector
-        ik_work_plan["type"] = set_type
-        ik_work_plan["start_joint" ] = start_joint
-        ik_work_plan["end_joint"] = end_joint
-        self.work_plan["ik_handles"].update({ik_handle  : ik_work_plan })
-
-    def define_total_joint_length(self, start_joint=None, end_joint=None, set_length=None):
-        method_name = "define_total_joint_length"
-
-        if set_length is not None:
-            self._float_raise(set_length, method_name)
-            if set_length < 0:
-                raise ValueError(
-                    u">ikManager.{} : set_length는 0 이상이어야 합니다.".format(method_name)
-                )
-            return_length = set_length
-        else:
-            if (start_joint is None) != (end_joint is None):
-                raise ValueError(
-                    u">ikManager.{} : start_joint와 end_joint를 함께 지정해야 합니다."
-                    .format(method_name)
-                )
-
-            if start_joint is None:
-                ik_handles = self.work_plan["ik_handles"]
-                if len(ik_handles) != 1:
-                    raise ValueError(
-                        u">ikManager.{} : start_joint와 end_joint를 직접 지정해야 합니다."
-                        .format(method_name)
-                    )
-                ik_work_plan = next(iter(ik_handles.values()))
-                define_start = ik_work_plan["start_joint"]
-                define_end = ik_work_plan["end_joint"]
-            else:
-                define_start = start_joint
-                define_end = end_joint
-
-            for joint in (define_start, define_end):
-                self._joint_raise(joint, method_name, True)
-
-            work_joints = self._get_joint_chains(method_name, define_start, define_end)
-            return_length = sum(
-                self._get_distance_between_objects(old_joint, work_joint, method_name)
-                for old_joint, work_joint in zip(work_joints, work_joints[1:])
-            )
-
-        self.work_plan["distance"]["joint_total_length"] = return_length
-        return return_length
-
-    def set_locator(self, names , object_or_pos = None ):
-        method_name = "set_locator"
-        self._exist_object_raise(names,method_name , False , True)
-        pos_t = None
-
-        if object_or_pos:
-            if cmds.objExists(object_or_pos):
-                pos_t = cmds.xform(ws =1 , q =1 , t =1)
-            if isinstance(object_or_pos ,(list,tuple) ):
-                if not len(object_or_pos) == 3:
-                    raise ValueError(u">ikManager.{} : {} 의 요소 숫자는 3이어야 합니다." .format(method_name , object_or_pos))
-                if not all( isinstance(element , (int , float)) for element in object_or_pos ) :
-                    raise ValueError(u">ikManager.{} : {} 의 요소는 int , float 만 입력해야합니다." .format(method_name , object_or_pos))
-                pos_t = object_or_pos
-
-        locator = cmds.spaceLocator(n = names)[0]
-
-        if pos_t:
-            cmds.xform(locator , ws =1 , t =pos_t)
-
-        return locator
+        return string
 
 
 
-    def set_stretch_distance(self , names , start_locater , end_locater ):
-        method_name = "set_stretch_distance"
-        self._exist_object_raise(names,method_name , False , True)
-        start_locator_var = None
-        end_locator_var = None
-
-        for  i , item in enumerate[start_locater , end_locater]:
-            shp = self.define_shape(item)
-            if shp is None:
-                raise ValueError(u">ikManager.{} : {}는 로케이터 이어야합니다." .format(method_name , item))
-            if i == 0:
-                start_locator_var = shp
-            else:
-                end_locator_var = shp
-
-        stretch_distance = 
-
-
-                
-
-            
 
 
 
@@ -1245,7 +1378,7 @@ class ikManager():
 
 
 
-    #-----------------------helper
+    #------------------------------------------------------------------------helper
 
     def _check_joint_descendant(self, method_name , start_joint, end_joint):
         
@@ -1290,6 +1423,37 @@ class ikManager():
 
     
             
+    def _set_distance_plan(self, distance_key, names, start_locater, end_locater):
+        method_name = "set_{}".format(distance_key)
+        self._exist_object_raise(names, method_name, False, True)
+
+        locator_shapes = []
+        for item in (start_locater, end_locater):
+            self._exist_object_raise(item, method_name, False, True)
+            shp = self.define_shape(item)
+            if shp is None:
+                raise ValueError(u">ikManager.{} : {}는 로케이터이어야 합니다.".format(method_name, item))
+            locator_shapes.append(shp)
+
+        start_locator_var, end_locator_var = locator_shapes
+        start_transform = cmds.listRelatives(start_locator_var, parent=True, fullPath=True)[0]
+        end_transform = cmds.listRelatives(end_locator_var, parent=True, fullPath=True)[0]
+
+        distance_transform, distance_shape = self._create_distance(
+            names,
+            start_locator_var + ".worldPosition[0]",
+            end_locator_var + ".worldPosition[0]",
+        )
+
+        data = {
+            "name": distance_shape,
+            "transform": distance_transform,
+            "start_locator": start_locator_var,
+            "start_transform": start_transform,
+            "end_locator": end_locator_var,
+            "end_transform": end_transform,
+        }
+        self.work_plan["distance"][distance_key].update(data)
 
 
 
@@ -1406,6 +1570,48 @@ class ikManager():
         if check_registered and joint not in self.work_plan["joints"]:
             raise ValueError(u"> ikManager.{} : {} 는 work_joints 변수에 등록되지않았습니다. define_joint메서드를 통해 먼저 정의하십시오.".format(method_name , joint))
 
+    def _check_item(self, item , method_name , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
+        """입력값을 검사하고 첫 번째 오류 메시지를 반환한다.
+
+        Args:
+            item (object): 검사할 Maya 노드 이름, 플러그 또는 일반 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            check_None (bool): True이면 ``None``을 오류로 처리한다.
+            check_exist (bool): True이면 Maya 객체 또는 플러그가 존재하는지 확인한다.
+                이 검사를 켜면 입력값이 문자열인지도 확인한다.
+            check_str (bool): True이면 입력값이 문자열인지 확인한다.
+            run_print (bool): True이면 오류 메시지를 출력한다. 예외가 우선한다.
+            run_raise (bool): True이면 검사 실패 시 ``ValueError``를 발생시킨다.
+
+        Returns:
+            str: 검사에 통과하면 빈 문자열, 예외를 발생시키지 않은 실패는 첫 오류 메시지.
+
+        Raises:
+            ValueError: 검사에 실패하고 ``run_raise``가 True인 경우.
+        """
+        print_string = ""
+        
+        if check_None and item is None:
+            print_string = u"> ikManager.{} : item이 None입니다.".format(method_name)
+        elif (check_str or check_exist) and not isinstance(item, self.string_type):
+            print_string = u"> ikManager.{} : {}는 문자열이어야 합니다.".format(method_name, item)
+        elif check_exist and not cmds.objExists(item):
+            print_string = u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, item)
+
+        
+        if print_string:
+            if run_raise:
+                raise ValueError(print_string)
+            if run_print:
+                print(print_string)
+
+        
+        return print_string
+
+        
+
+
+
 
     def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
         """입력값의 문자열 여부와 Maya 객체 존재 여부를 선택적으로 검증한다.
@@ -1422,7 +1628,7 @@ class ikManager():
 
         if check_str:
             if not isinstance(item, self.string_type):
-                raise ValueError(u"> ikManager.{} : {} 는 문자열 이어야합니다.."  .format(method_name,item))
+                raise ValueError(u"> ikManager.{} : {} 는 문자열 이어야합니다."  .format(method_name,item))
         if check_exist:
             if not cmds.objExists(item ):
                 raise ValueError(u"> ikManager.{} : {} 는 존재하지않습니다." .format(method_name,item))
@@ -1451,21 +1657,32 @@ class ikManager():
         return "dagNode" in inherited_types
 
 
-    def define_shape(self , item , obj_type ="locator" ):
-        if not cmds.objExists(item):
-            return None
+    def _create_distance(self, names ,  start_object_n_attr , end_object_n_attr):
+        """두 position Plug 사이의 거리를 측정하는 노드를 생성한다.
 
-        # item 자체가 nurbsCurve shape인 경우
-        if cmds.nodeType(item) == obj_type:
-            return item
-        shapes = cmds.listRelatives(item, s=True, ni=True, f=True) or []
-        
-        for shape in shapes:
-            if cmds.nodeType(shape) == obj_type:
-                return shape
+        Args:
+            names (str): 생성할 distanceBetween 노드 이름.
+            start_object_n_attr (str): point1에 연결할 시작 Plug.
+            end_object_n_attr (str): point2에 연결할 종료 Plug.
 
-        return None
+        Returns:
+            str: 생성된 distanceBetween 노드 이름.
 
+        두 Plug는 생성 전에 존재 여부를 검사하며 연결에는 force 옵션을 사용한다.
+        """
+        self._exist_object_raise(names , "_create_distance" , False , True)
+        for x in [start_object_n_attr , end_object_n_attr ]:
+            if not cmds.objExists(x):
+                raise ValueError(u"> ikManager._create_distance : {} 는 존재하지않습니다." .format(x))
 
-    
+        node_flag = {}
+        if isinstance(names, self.string_type):
+            node_flag["n"] = names + "Shape"
+        node = cmds.createNode("distanceDimShape" , **node_flag)
+        transform = cmds.listRelatives(node , p =1 , type = "transform")
+        transform = cmds.rename(transform[0] ,names ,ignoreShape=True)
 
+        cmds.connectAttr(start_object_n_attr , node + ".startPoint" ,f =1)
+        cmds.connectAttr(end_object_n_attr , node + ".endPoint" ,f =1)
+
+        return transform , node
