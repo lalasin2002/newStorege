@@ -1458,7 +1458,12 @@ class ikManager():
                 message = self._check_item(joint, method_name, label, run_print=False)
                 if message:
                     errors.append(message)
-                elif joint not in self.work_plan["joints"] or cmds.nodeType(joint) != "joint":
+                    continue
+                joint_paths = cmds.ls(joint, long=True, objectsOnly=True) or []
+                if (
+                    joint not in self.work_plan["joints"] or "." in joint
+                    or len(joint_paths) != 1 or cmds.nodeType(joint_paths[0]) != "joint"
+                ):
                     errors.append(u"> ikManager.{} : {}는 등록된 joint여야 합니다.".format(method_name, label))
 
         string = u"\n".join(errors)
@@ -1566,8 +1571,10 @@ class ikManager():
                 message = self._check_item(item, method_name, var_string=label, run_print=False)
                 if message:
                     errors.append(message)
-                elif "." in item or cmds.nodeType(item) != node_type:
-                    errors.append(u"> ikManager.{} : {}는 {} 타입이어야 합니다.".format(method_name, label, node_type))
+                    continue
+                node_paths = cmds.ls(item, long=True, objectsOnly=True) or []
+                if "." in item or len(node_paths) != 1 or cmds.nodeType(node_paths[0]) != node_type:
+                    errors.append(u"> ikManager.{} : {}는 하나의 {} 노드를 가리켜야 합니다.".format(method_name, label, node_type))
 
         pv = pv_data.get("name")
         pv_constraint = pv_data.get("pv_constraint")
@@ -1585,16 +1592,19 @@ class ikManager():
             )
             if message:
                 errors.append(message)
-            elif cmds.nodeType(pv_constraint) != "ikHandle":
-                errors.append(
-                    u"> ikManager.{} : {}는 ikHandle이어야 합니다."
-                    .format(method_name, pv_constraint)
-                )
-            elif cmds.ikHandle(pv_constraint, query=True, solver=True) != "ikRPsolver":
-                errors.append(
-                    u"> ikManager.{} : PV 대상 {}는 ikRPsolver를 사용해야 합니다."
-                    .format(method_name, pv_constraint)
-                )
+            else:
+                # 대상이 정확히 하나의 IK Handle일 때 solver를 조회한다.
+                pv_paths = cmds.ls(pv_constraint, long=True, objectsOnly=True) or []
+                if "." in pv_constraint or len(pv_paths) != 1 or cmds.nodeType(pv_paths[0]) != "ikHandle":
+                    errors.append(
+                        u"> ikManager.{} : {}는 하나의 ikHandle을 가리켜야 합니다."
+                        .format(method_name, pv_constraint)
+                    )
+                elif cmds.ikHandle(pv_paths[0], query=True, solver=True) != "ikRPsolver":
+                    errors.append(
+                        u"> ikManager.{} : PV 대상 {}는 ikRPsolver를 사용해야 합니다."
+                        .format(method_name, pv_constraint)
+                    )
 
         string = u"\n".join(errors)
         if run_print and string:
