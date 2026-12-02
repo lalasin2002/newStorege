@@ -1297,53 +1297,311 @@ class ikManager():
 
     #------------------------------------------------------------------------check
 
-    def check_scaling(self ,run_print = True):
+    def check_scaling(self, run_print=True):
         method_name = "check_scaling"
         scaleDefault = self.work_plan.get("scale_default")
         scaling_node = self.work_plan["core_node"].get("scaling_node")
-        string = ""
-        string += self._check_item(scaleDefault,method_name, True , True , True ,False )
-        string += self._check_item(scaling_node,method_name, True , True , True ,False )
-        #self._exist_object_raise(scaling_node, method_name , False , True)
+        errors = []
 
-        if run_print:
-            print (string)
+        for field, item, check_exist in (
+            ("scale_default", scaleDefault, True),
+            ("scaling_node", scaling_node, False),
+        ):
+            message = self._check_item(
+                item, method_name, var_string=field, check_exist=check_exist, run_print=False
+            )
+            if not message and not check_exist and not item.strip():
+                message = u"> ikManager.{} : {}의 노드 이름이 비어 있습니다.".format(method_name, field)
+            elif not message and check_exist and "." not in item:
+                message = u"> ikManager.{} : {}는 Maya 속성 플러그여야 합니다.".format(method_name, field)
+            if message:
+                errors.append(message)
 
+        string = u"\n".join(errors)
+        if run_print and string:
+            print(string)
         return string
-        
 
-    def check_ikhandle(self,run_print = True):
+    def check_attr(self , run_print=True ):
+        method_name = "check_attr"
+        errors = []
+
+        attr_keys = ("stretch_switch_attr", "volume_switch_attr", "pv_stretch_attr", "volume_offset_attr")
+
+        for attr_key in attr_keys:
+            attr_data = self.work_plan[attr_key]
+            is_offset = attr_key == "volume_offset_attr"
+            if is_offset and all(value is None for value in attr_data.values()):
+                continue
+
+            # 속성 이름은 단독으로 조회할 수 없으므로 '대상.속성'을 검사한다.
+            target = attr_data.get("object")
+            attr_name = attr_data.get("attr_name")
+            target_error = self._check_item(target, method_name, u"{}.object".format(attr_key), run_print=False)
+            label = u"{}.attr_name".format(attr_key)
+            attr_error = self._check_item(attr_name, method_name, label, check_exist=False, run_print=False)
+            if not target_error and not attr_error:
+                attr_error = self._check_item(u"{}.{}".format(target, attr_name), method_name, label, run_print=False)
+            errors.extend(message for message in (target_error, attr_error) if message)
+
+            # volume offset은 매핑 없이 속성만 추가할 수 있다.
+            mapping_keys = ("min", "max", "set_range_node", "set_ratio") if is_offset else ("min", "max", "set_range_node")
+            if is_offset and all(attr_data.get(key) is None for key in mapping_keys):
+                continue
+            for key in mapping_keys:
+                value = attr_data.get(key)
+                if key == "set_range_node":
+                    # setRange는 빌드에서 만들 예정이므로 지금은 이름만 검사한다.
+                    if not isinstance(value, self.string_type) or not value.strip():
+                        errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
+                elif isinstance(value, bool) or not isinstance(value, (int, float)):
+                    errors.append(u"> ikManager.{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
+
+        string = u"\n".join(errors)
+        if run_print and string:
+            print(string)
+        return string
+
+    def check_core_node(self, run_print=True ):
+        method_name = "check_core_node"
+        errors = []
+
+        core_node_data = self.work_plan.get("core_node")
+        task_keys = ("scaling_node" ,"ratio_node","stretch_blend_node","pv_stretch_blend_node","volume_blend_node","volume_divide_node","volume_power_node","volume_offset_node" )
+
+        for task_key in task_keys:
+            isData = core_node_data.get(task_key)
+            # core 노드는 빌드에서 만들 예정이므로 이름만 검사한다.
+            message = self._check_item(isData, method_name, task_key, check_exist=False, run_print=False)
+            if not message and not isData.strip():
+                message = u"> ikManager.{} : {}의 노드 이름이 비어 있습니다.".format(method_name, task_key)
+            if message:
+                errors.append(message)
+
+        condition_node = core_node_data["condition_node"]
+        condition_name = condition_node.get("name")
+        operation = condition_node.get("operation")
+        # condition을 설정했다면 이름과 operation을 함께 확인한다.
+        if condition_name is not None or operation is not None:
+            if not isinstance(condition_name, self.string_type) or not condition_name.strip():
+                errors.append(u"> ikManager.{} : condition_node.name은 노드 이름이어야 합니다.".format(method_name))
+            if isinstance(operation, bool) or not isinstance(operation, int):
+                errors.append(u"> ikManager.{} : condition_node.operation은 정수여야 합니다.".format(method_name))
+
+        string = u"\n".join(errors)
+        if run_print and string:
+            print(string)
+        return string
+
+    def check_distance(self , run_print = True):
+        method_name = "check_distance"
+        errors = []
+        distance_data = self.work_plan["distance"]
+        tasks = ("stretch_distance", "start_pv_distance", "end_pv_distance")
+
+        for task_key in tasks:
+            data = distance_data[task_key]
+            # PV 거리 항목은 설정된 경우에만 검사한다.
+            if task_key != "stretch_distance" and all(value is None for value in data.values()):
+                continue
+
+            for key in ("name","transform","start_locator","start_transform","end_locator","end_transform" ):
+                isdata = data.get(key)
+                message = self._check_item(isdata ,method_name , "{}.{}".format(task_key , key) , run_print=False)
+                if message:
+                    errors.append(message)
+
+        isTotalLength = distance_data.get("joint_total_length")
+        # 전체 길이는 씬 노드가 아닌 숫자다.
+        if isinstance(isTotalLength, bool) or not isinstance(isTotalLength, (int, float)) or not isTotalLength >= 0:
+            errors.append(u"> ikManager.{} : joint_total_length는 0 이상의 숫자여야 합니다.".format(method_name))
+
+        string = u"\n".join(errors)
+        if run_print and string:
+            print(string)
+        return string
+    
+    def check_slider_attr(self, run_print = True):
+        method_name = "check_slider_attr"
+        errors = []
+        slider_data = self.work_plan["slider_attr_plan"]
+
+        # 각 slider 계획은 속성 이름을 키로 하는 딕셔너리에 들어 있다.
+        for attr_key, attr_data in slider_data.items():
+            target = attr_data.get("object")
+            attr_name = attr_data.get("attr_name")
+            target_error = self._check_item(target, method_name, u"{}.object".format(attr_key), run_print=False)
+            label = u"{}.attr_name".format(attr_key)
+            attr_error = self._check_item(attr_name, method_name, label, check_exist=False, run_print=False)
+            if not target_error and not attr_error:
+                attr_error = self._check_item(u"{}.{}".format(target, attr_name), method_name, label, run_print=False)
+            errors.extend(message for message in (target_error, attr_error) if message)
+
+            # 매핑이 지정된 경우에만 setRange 이름과 숫자 범위를 검사한다.
+            mapping_keys = ("min", "max", "set_range_node", "set_ratio")
+            if any(attr_data.get(key) is not None for key in mapping_keys):
+                for key in mapping_keys:
+                    value = attr_data.get(key)
+                    if key == "set_range_node":
+                        if not isinstance(value, self.string_type) or not value.strip():
+                            errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
+                    elif isinstance(value, bool) or not isinstance(value, (int, float)):
+                        errors.append(u"> ikManager.{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
+
+            # 지정된 연결 대상은 씬에 있고 작업계획에 등록된 joint여야 한다.
+            destination_joints = attr_data.get("destination_joint")
+            if not isinstance(destination_joints, (list, tuple)):
+                errors.append(u"> ikManager.{} : {}.destination_joint는 목록이어야 합니다.".format(method_name, attr_key))
+                continue
+            for i, joint in enumerate(destination_joints):
+                label = u"{}.destination_joint[{}]".format(attr_key, i)
+                message = self._check_item(joint, method_name, label, run_print=False)
+                if message:
+                    errors.append(message)
+                elif joint not in self.work_plan["joints"] or cmds.nodeType(joint) != "joint":
+                    errors.append(u"> ikManager.{} : {}는 등록된 joint여야 합니다.".format(method_name, label))
+
+        string = u"\n".join(errors)
+        if run_print and string:
+            print(string)
+        return string
+
+    def check_joints(self, run_print=True):
+        method_name = "check_joints"
+        joints = self.work_plan["joints"]
+        errors = []
+
+        # joint가 하나도 없으면 먼저 등록이 필요하다는 메시지를 남긴다.
+        if not joints:
+            errors.append(u"> ikManager.{} : 작업계획에 joint가 없습니다.".format(method_name))
+
+        for joint_object, joint_data in joints.items():
+            # 노드가 씬에 있고, 이름으로 정확히 하나의 joint를 찾을 수 있어야 한다.
+            message = self._check_item(joint_object, method_name, var_string=joint_object, run_print=False)
+            if message:
+                errors.append(message)
+            else:
+                joint_paths = cmds.ls(joint_object, long=True, objectsOnly=True) or []
+                if "." in joint_object or len(joint_paths) != 1 or cmds.nodeType(joint_paths[0]) != "joint":
+                    errors.append(u"> ikManager.{} : {}는 하나의 joint여야 합니다.".format(method_name, joint_object))
+
+            if joint_data.get("name") != joint_object:
+                errors.append(u"> ikManager.{} : {}.name이 등록 이름과 일치해야 합니다.".format(method_name, joint_object))
+
+            # 보조 축은 생략할 수 있다. 지정한 경우에는 주축과 다른 두 축이어야 한다.
+            primary_axis = joint_data.get("primary_axis")
+            other_axis = joint_data.get("other_axis")
+            if primary_axis not in self.axis:
+                errors.append(u"> ikManager.{} : {}.primary_axis는 X, Y, Z 중 하나여야 합니다.".format(method_name, joint_object))
+
+            if not isinstance(other_axis, (list, tuple)):
+                errors.append(u"> ikManager.{} : {}.other_axis는 목록이어야 합니다.".format(method_name, joint_object))
+            elif other_axis:
+                if len(other_axis) != 2 or any(axis not in self.axis for axis in other_axis):
+                    errors.append(u"> ikManager.{} : {}.other_axis에는 축 두 개가 필요합니다.".format(method_name, joint_object))
+                elif primary_axis in self.axis and len({axis.upper() for axis in tuple(other_axis) + (primary_axis,)}) != 3:
+                    errors.append(u"> ikManager.{} : {}의 주축과 보조 축은 서로 달라야 합니다.".format(method_name, joint_object))
+
+            # 말단 joint의 길이 0도 유효하다. 방향은 minus_value에 따로 저장한다.
+            default_length = joint_data.get("default_length")
+            minus_value = joint_data.get("minus_value")
+            if isinstance(default_length, bool) or not isinstance(default_length, (int, float)) or not default_length >= 0:
+                errors.append(u"> ikManager.{} : {}.default_length는 0 이상의 숫자여야 합니다.".format(method_name, joint_object))
+            if isinstance(minus_value, bool) or minus_value not in (-1, 1):
+                errors.append(u"> ikManager.{} : {}.minus_value는 -1 또는 1이어야 합니다.".format(method_name, joint_object))
+
+            for key in ("connect_stretch", "connect_volume", "connect_slider"):
+                if not isinstance(joint_data.get(key), bool):
+                    errors.append(u"> ikManager.{} : {}.{}는 bool이어야 합니다.".format(method_name, joint_object, key))
+
+            # 출력 노드는 나중에 만들므로, 지정한 경우 이름만 검사한다.
+            for key in ("output_node", "slider_add_node"):
+                node_name = joint_data.get(key)
+                if node_name is not None and (not isinstance(node_name, self.string_type) or not node_name.strip()):
+                    errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, joint_object, key))
+
+        # 오류를 한 줄씩 모아 반환하고, 요청된 경우에만 콘솔에 출력한다.
+        string = u"\n".join(errors)
+        if run_print and string:
+            print(string)
+        return string
+
+    def check_ctrl(self, run_print=True):
+        method_name = "check_ctrl"
+        ctrl = self.work_plan.get("ctrl")
+
+        # ctrl이 지정됐는지, 그 이름이 씬에 존재하는지 먼저 확인한다.
+        string = self._check_item(ctrl, method_name, var_string="ctrl", run_print=False)
+        if not string:
+            # 속성 이름을 거르고, 하나의 transform 노드인지 확인한다.
+            ctrl_paths = cmds.ls(ctrl, long=True, objectsOnly=True) or []
+            if "." in ctrl or len(ctrl_paths) != 1 or not cmds.objectType(ctrl_paths[0], isAType="transform"):
+                string = u"> ikManager.{} : ctrl은 하나의 transform이어야 합니다.".format(method_name)
+
+        if run_print and string:
+            print(string)
+        return string
+
+    def check_ikhandle(self, run_print=True):
         method_name = "check_ikhandle"
-        pv_data = self.work_plan.get("pv_point")
-        ik_datas = self.work_plan.get("ik_handles")
-        string = ""
-        if pv_data:
-            pv = pv_data["name"]
-            pv_constraint = pv_data["pv_constraint"]
+        pv_data = self.work_plan.get("pv_point") or {}
+        ik_datas = self.work_plan.get("ik_handles") or {}
+        errors = []
 
-            string += self._check_item(pv , method_name , True , True , True , False)
-            string += self._check_item(pv_constraint , method_name , True , True , True , False )
+        for ik_handle, ik_data in ik_datas.items():
+            ik_type = ik_data.get("type")
+            if ik_type not in self.ikType:
+                errors.append(
+                    u"> ikManager.{} : {}의 solver {}는 {} 중 하나여야 합니다."
+                    .format(method_name, ik_handle, ik_type, self.ikType)
+                )
 
-        if ik_datas:
-            for ik_data in ik_datas:
-                for _ , value in ik_data.items():
-                    
-                    if value == "type":
-                        string += self._check_item(value, method_name , True , False , False, False )
-                        if not value in self.ikType:
-                            string += u">ikManager.{} : {} 는 {} 중 하나이어야 합니다.\n" .format(method_name , value , self.ikType) 
-                            ik_type = value
-                    else:
-                        string += self._check_item(value, method_name , True , True , True , False )
+            # 이름이 같은 다른 타입의 노드가 있어도 통과시키지 않는다.
+            for key, node_type in (
+                ("name", "ikHandle"), ("effector", "ikEffector"),
+                ("start_joint", "joint"), ("end_joint", "joint"),
+            ):
+                item = ik_data.get(key)
+                label = u"{}.{}".format(ik_handle, key)
+                message = self._check_item(item, method_name, var_string=label, run_print=False)
+                if message:
+                    errors.append(message)
+                elif "." in item or cmds.nodeType(item) != node_type:
+                    errors.append(u"> ikManager.{} : {}는 {} 타입이어야 합니다.".format(method_name, label, node_type))
 
-                    if value == pv_data["pv_constraint"]:
-                        if ik_type == "ikSCsolver":
-                            string += u">ikManager.{} : poleVector_constraint 에 있어 ik_type 은 ikRPsolver 이어야합니다.\n"
+        pv = pv_data.get("name")
+        pv_constraint = pv_data.get("pv_constraint")
 
-        if run_print:
-            print (string)
+        if pv is not None or pv_constraint is not None:
+            message = self._check_item(
+                pv, method_name, var_string="pv_point.name", run_print=False
+            )
+            if message:
+                errors.append(message)
 
+        if pv_constraint is not None:
+            message = self._check_item(
+                pv_constraint, method_name, var_string="pv_point.pv_constraint", run_print=False
+            )
+            if message:
+                errors.append(message)
+            elif cmds.nodeType(pv_constraint) != "ikHandle":
+                errors.append(
+                    u"> ikManager.{} : {}는 ikHandle이어야 합니다."
+                    .format(method_name, pv_constraint)
+                )
+            elif cmds.ikHandle(pv_constraint, query=True, solver=True) != "ikRPsolver":
+                errors.append(
+                    u"> ikManager.{} : PV 대상 {}는 ikRPsolver를 사용해야 합니다."
+                    .format(method_name, pv_constraint)
+                )
+
+        string = u"\n".join(errors)
+        if run_print and string:
+            print(string)
         return string
+
+    
 
 
 
@@ -1570,7 +1828,7 @@ class ikManager():
         if check_registered and joint not in self.work_plan["joints"]:
             raise ValueError(u"> ikManager.{} : {} 는 work_joints 변수에 등록되지않았습니다. define_joint메서드를 통해 먼저 정의하십시오.".format(method_name , joint))
 
-    def _check_item(self, item , method_name , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
+    def _check_item(self, item , method_name , var_string , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
         """입력값을 검사하고 첫 번째 오류 메시지를 반환한다.
 
         Args:
@@ -1592,11 +1850,11 @@ class ikManager():
         print_string = ""
         
         if check_None and item is None:
-            print_string = u"> ikManager.{} : item이 None입니다.".format(method_name)
+            print_string = u"> ikManager.{} : {}이 None입니다.".format(method_name, var_string , item)
         elif (check_str or check_exist) and not isinstance(item, self.string_type):
-            print_string = u"> ikManager.{} : {}는 문자열이어야 합니다.".format(method_name, item)
+            print_string = u"> ikManager.{} : {}는 문자열이어야 합니다.".format(method_name, var_string , item)
         elif check_exist and not cmds.objExists(item):
-            print_string = u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, item)
+            print_string = u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name,var_string , item)
 
         
         if print_string:
