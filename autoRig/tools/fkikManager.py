@@ -598,6 +598,18 @@ class fkManager():
 
 class ikManager():
     def __init__(self):
+        """빈 IK 작업 계획과 새 항목을 만들 때 쓸 기본값을 준비한다.
+
+        ``work_plan``은 컨트롤, joint, IK Handle, 거리, 노드 이름을 저장하는
+        딕셔너리다. ``joint_plan`` 같은 별도 딕셔너리는 새 항목의 기본값이며,
+        등록 메서드에서 복사해 사용한다. 인스턴스를 만들 때에는 씬을 수정하지 않는다.
+
+        Returns:
+            None: 매니저를 초기화한다.
+
+        Example:
+            >>> manager = ikManager()
+        """
         try:
             self.string_type = basestring
         except NameError:
@@ -656,13 +668,13 @@ class ikManager():
                     "operation" : None
                 },
                 "stretch_blend_node" : None,
-                "pv_stretch_blend_node" : None,
                 "volume_blend_node" : None,
 
                 "volume_divide_node" : None,
                 "volume_power_node" : None,
-                "volume_offset_node" :None
+                "volume_offset_node" :None,
 
+                "pv_stretch_data" :{}
             },
             "distance" : {
                     "stretch_distance" : {
@@ -695,6 +707,12 @@ class ikManager():
                     }
             
         }
+        self.pv_stretch_plan = {
+            "pv_ratio_node" :None,
+            "pv_blend" : None ,
+            "destination_joint" : None,
+        }
+
 
         self.slider_attr_plan = {
             "object" : None,
@@ -732,6 +750,23 @@ class ikManager():
 
     #-------------------------------------define
     def define_ctrl(self, name):
+        """씬에 있는 오브젝트 이름을 IK 컨트롤로 등록한다.
+
+        ``work_plan['ctrl']``에 이름을 저장한다. 컨트롤로 쓸 수 있는 transform인지
+        확인하려면 ``check_ctrl()``을 호출한다.
+
+        Args:
+            name (str): 씬에 이미 존재하는 컨트롤 오브젝트 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 이름이 문자열이 아니거나 씬에 존재하지 않는 경우.
+
+        Example:
+            >>> manager.define_ctrl('arm_IK_CTRL')
+        """
         method_name = "define_ctrl"
         self._exist_object_raise(name , method_name, True , True)
         self.work_plan["ctrl"] = name
@@ -740,6 +775,27 @@ class ikManager():
 
 
     def define_joint(self, joint_object , primary_axis , other_axis = None):
+        """기존 Maya joint를 등록하고 축과 기본 길이를 설정한다.
+
+        ``work_plan['joints']``에서 joint 이름으로 해당 설정을 찾을 수 있다.
+        축 또는 길이를 설정하다 오류가 나면 방금 추가한 항목을 지운다.
+        이미 등록돼 있었다면 이전 설정을 복원한 뒤 원래 오류를 다시 전달한다.
+
+        Args:
+            joint_object (str): 씬의 joint 이름.
+            primary_axis (str): 뼈 길이 방향의 주축. 예를 들어 ``'X'`` 또는 ``'x'``.
+            other_axis (list[str] 또는 tuple[str] 또는 None): 보조 축 두 개.
+                ``None``이면 주축을 제외한 나머지 두 축을 자동으로 채운다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: joint 또는 축 설정이 유효하지 않은 경우.
+
+        Example:
+            >>> manager.define_joint('elbow_JNT', 'X')
+        """
         method_name = "define_joint"
         self._joint_raise(joint_object , method_name , False)
 
@@ -763,8 +819,28 @@ class ikManager():
 
 
     def define_total_joint_length(self, start_joint=None, end_joint=None, set_length=None):
-        method_name = "define_total_joint_length"
+        """체인의 인접 joint 사이 거리를 더해 전체 길이를 얻는다.
 
+        자동 계산은 현재 씬의 월드 좌표를 읽고, 각 구간 길이를 더한다.
+        굽은 체인에서는 시작점부터 끝점까지의 직선 거리와 값이 다를 수 있다.
+        두 joint를 모두 생략하면 등록된 IK Handle이 하나일 때 그 체인을 사용한다.
+
+        Args:
+            start_joint (str 또는 None): 등록된 시작 joint. ``end_joint``와 같이 지정한다.
+            end_joint (str 또는 None): 등록된 끝 joint.
+            set_length (int 또는 float 또는 None): 자동 계산 대신 사용할 0 이상의 길이.
+                값을 지정하면 두 joint 인자는 사용하지 않는다.
+
+        Returns:
+            int 또는 float: ``work_plan['distance']['joint_total_length']``에 저장한 전체 길이.
+
+        Raises:
+            ValueError: 길이, 시작·끝 joint 또는 두 joint 사이의 체인이 유효하지 않은 경우.
+
+        Example:
+            >>> length = manager.define_total_joint_length('upper_JNT', 'wrist_JNT')
+        """
+        method_name = "define_total_joint_length"
         if set_length is not None:
             self._float_raise(set_length, method_name)
             if set_length < 0:
@@ -773,7 +849,9 @@ class ikManager():
                 )
             return_length = set_length
         else:
-            if (start_joint is None) != (end_joint is None):
+            if (start_joint is None and end_joint is not None) or (
+                start_joint is not None and end_joint is None
+            ):
                 raise ValueError(
                     u">ikManager.{} : start_joint와 end_joint를 함께 지정해야 합니다."
                     .format(method_name)
@@ -781,7 +859,7 @@ class ikManager():
 
             if start_joint is None:
                 ik_handles = self.work_plan["ik_handles"]
-                if len(ik_handles) != 1:
+                if not len(ik_handles) == 1:
                     raise ValueError(
                         u">ikManager.{} : start_joint와 end_joint를 직접 지정해야 합니다."
                         .format(method_name)
@@ -801,16 +879,48 @@ class ikManager():
                 self._get_distance_between_objects(old_joint, work_joint, method_name)
                 for old_joint, work_joint in zip(work_joints, work_joints[1:])
             )
+        if not 0 < return_length:
+            raise ValueError(u">ikManager.{} : 조인트 길이는 0 초과이어야합니다." .format(method_name))
 
         self.work_plan["distance"]["joint_total_length"] = return_length
         return return_length
 
     def define_stretchScaling_node(self , node_name ):
+        """신장 계산의 스케일 보정에 사용할 노드 이름을 등록한다.
+
+        씬의 기준 스케일을 거리 계산에 반영할 때 쓸 이름이다.
+        씬에서 만들 예정인 노드 이름을 ``work_plan['core_node']['scaling_node']``에
+        저장한다. 이 메서드를 호출하는 시점에는 이름만 기록한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 Maya 노드 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: ``node_name``이 문자열이 아닌 경우.
+        """
         method_name = "define_stretchScaling_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["scaling_node"] = node_name
 
     def define_stretchRatio_node(self , node_name ):
+        """신장 비율 계산에 사용할 노드 이름을 등록한다.
+
+        신장은 관절 사이의 길이를 늘리는 기능이며, 이 노드의 이름을 비율 계산에 쓴다.
+        씬에서 만들 예정인 노드 이름을 ``work_plan['core_node']['ratio_node']``에
+        저장한다. 이 메서드를 호출하는 시점에는 이름만 기록한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 Maya 노드 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: ``node_name``이 문자열이 아닌 경우.
+        """
         method_name = "define_stretchRatio_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["ratio_node"] = node_name
@@ -818,48 +928,197 @@ class ikManager():
 
 
     def define_stretchBlend_node(self , node_name ):
+        """신장 효과를 섞을 blend 노드의 이름을 등록한다.
+
+        이 항목을 지정하면 ``check_core_node()``가 scaling, ratio, condition도 확인한다.
+        씬에서 만들 예정인 노드 이름을 ``work_plan['core_node']['stretch_blend_node']``에
+        저장한다. 이 메서드를 호출하는 시점에는 이름만 기록한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 Maya 노드 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: ``node_name``이 문자열이 아닌 경우.
+        """
         method_name = "define_stretchBlend_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["stretch_blend_node"] = node_name
 
-    def define_pvStretchBlend_node(self , node_name ):
-        method_name = "define_pvStretchBlend_node"
-        self._exist_object_raise(node_name , method_name  , False , True)
-        self.work_plan["core_node"]["pv_stretch_blend_node"] = node_name
+    def define_pv_stretch_data(self, distance_key, pv_ratio_node, pv_blend, destination_joint):
+        """PV 신장에 사용할 거리 구간, 예정 노드 이름, 대상 joint를 등록한다.
+
+        PV는 팔꿈치나 무릎이 굽는 방향을 잡는 pole vector를 뜻한다. 앞·뒤 구간은
+        ``work_plan['core_node']['pv_stretch_data']``에 각각 별도로 저장된다.
+        거리 노드는 ``set_start_pv_distance()`` 또는 ``set_end_pv_distance()``로 생성한다.
+
+        Args:
+            distance_key (str): ``'start_pv_distance'`` 또는 ``'end_pv_distance'``.
+            pv_ratio_node (str): 이 구간의 길이 비율을 계산할 예정 노드 이름.
+            pv_blend (str): 계산된 길이와 기존 길이를 섞는 데 사용할 예정 노드 이름.
+            destination_joint (str): 결과를 적용할 joint. ``define_joint()``로 먼저 등록한다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 거리 키나 노드 이름이 잘못되었거나 대상 joint가 등록되지 않은 경우.
+
+        Example:
+            >>> manager.define_pv_stretch_data(
+            ...     'start_pv_distance', 'startPv_ratio', 'startPv_blend', 'elbow_JNT'
+            ... )
+        """
+        method_name = "define_pv_stretch_data"
+        distance_keys = ("start_pv_distance", "end_pv_distance")
+        if distance_key not in distance_keys:
+            raise ValueError(
+                u"> ikManager.{} : distance_key는 {} 중 하나여야 합니다."
+                .format(method_name, distance_keys)
+            )
+
+        # ratio와 blend는 빌드에서 생성할 노드 이름이다.
+        for field, node_name in (("pv_ratio_node", pv_ratio_node), ("pv_blend", pv_blend)):
+            self._exist_object_raise(node_name, method_name, False, True)
+            if not node_name.strip():
+                raise ValueError(u"> ikManager.{} : {} 이름이 비어 있습니다.".format(method_name, field))
+
+        self._exist_object_raise(destination_joint, method_name, False, True)
+        self._joint_raise(destination_joint, method_name, True)
+
+        data = self._copy_data(self.pv_stretch_plan)
+        data.update({
+            "pv_ratio_node": pv_ratio_node,
+            "pv_blend": pv_blend,
+            "destination_joint": destination_joint,
+        })
+        self.work_plan["core_node"]["pv_stretch_data"][distance_key] = data
 
     def define_volumeBlend_node(self , node_name ):
+        """볼륨 보존 효과를 섞을 blend 노드의 이름을 등록한다.
+
+        이 항목과 ratio를 모두 지정하면 볼륨의 divide, power, offset 이름도 필요하다.
+        씬에서 만들 예정인 노드 이름을 ``work_plan['core_node']['volume_blend_node']``에
+        저장한다. 이 메서드를 호출하는 시점에는 이름만 기록한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 Maya 노드 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: ``node_name``이 문자열이 아닌 경우.
+        """
         method_name = "define_volumeBlend_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["volume_blend_node"] = node_name
 
 
     def define_volumeDivide_node(self , node_name ):
+        """볼륨 보존 계산에서 나눗셈에 사용할 노드 이름을 등록한다.
+
+        볼륨 보존은 뼈가 늘어날 때 가로 방향의 크기를 보정하는 기능이다.
+        씬에서 만들 예정인 노드 이름을 ``work_plan['core_node']['volume_divide_node']``에
+        저장한다. 이 메서드를 호출하는 시점에는 이름만 기록한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 Maya 노드 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: ``node_name``이 문자열이 아닌 경우.
+        """
         method_name = "define_volumeDivide_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["volume_divide_node"] = node_name
 
     def define_volumePower_node(self , node_name ):
+        """볼륨 보존 계산에서 거듭제곱에 사용할 노드 이름을 등록한다.
+
+        계산에 사용할 Maya 노드의 이름을 준비한다.
+        씬에서 만들 예정인 노드 이름을 ``work_plan['core_node']['volume_power_node']``에
+        저장한다. 이 메서드를 호출하는 시점에는 이름만 기록한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 Maya 노드 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: ``node_name``이 문자열이 아닌 경우.
+        """
         method_name = "define_volumePower_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["volume_power_node"] = node_name
 
 
     def define_volumeOffset_node(self , node_name ):
+        """볼륨 보존 결과를 추가로 보정할 노드 이름을 등록한다.
+
+        볼륨 보정용 속성은 ``add_volume_offset_attr()``에서 따로 준비한다.
+        씬에서 만들 예정인 노드 이름을 ``work_plan['core_node']['volume_offset_node']``에
+        저장한다. 이 메서드를 호출하는 시점에는 이름만 기록한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 Maya 노드 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: ``node_name``이 문자열이 아닌 경우.
+        """
         method_name = "define_volumeOffset_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["volume_offset_node"] = node_name
         
 
     def define_stretchCondition_node(self , node_name ,operation  =3):
+        """신장 여부를 판단할 condition 노드의 이름과 비교 방식을 등록한다.
+
+        condition은 두 값을 비교한 뒤 참·거짓에 따라 다른 출력을 선택하는 Maya 노드다.
+        여기서는 ``work_plan['core_node']['condition_node']``에 두 설정을 저장한다.
+
+        Args:
+            node_name (str): 빌드에서 사용할 condition 노드 이름.
+            operation (int): 비교 방식에 해당하는 Maya의 정수 코드. 기본값은 ``3``.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 이름이 문자열이 아니거나 연산 코드가 정수가 아닌 경우.
+        """
         method_name = "define_stretchCondition_node"
         self._exist_object_raise(node_name , method_name  , False , True)
-        if not isinstance(operation , int):
-            raise ValueError(u"u>ikManager.{} : operation는 int만 입력가능합니다.".format( method_name))
+        if isinstance(operation, bool) or not isinstance(operation, int):
+            raise ValueError(u"> ikManager.{} : operation은 정수여야 합니다.".format(method_name))
 
-        self.work_plan["core_node"]["volume_offset_node"]["name"] = node_name
-        self.work_plan["core_node"]["volume_offset_node"]["operation"] = node_name
+        self.work_plan["core_node"]["condition_node"].update({
+            "name": node_name,
+            "operation": operation,
+        })
 
     def define_shape(self , item , obj_type ="locator" ):
+        """Maya 노드에서 지정한 타입의 shape를 찾는다.
+
+        transform은 위치·회전·크기를 담는 노드이고, shape는 그 아래에서 모양이나
+        locator의 위치 같은 실제 데이터를 제공하는 노드다. 입력 자체가 원하는
+        shape이면 그 이름을 사용하고, transform이면 바로 아래의 shape를 찾는다.
+
+        Args:
+            item (str): 검사할 transform 또는 shape 이름.
+            obj_type (str): 찾을 Maya 노드 타입. 기본값은 ``'locator'``.
+
+        Returns:
+            str 또는 None: shape 이름. 자식 shape는 전체 경로이며, 없으면 ``None``.
+        """
         if not cmds.objExists(item):
             return None
 
@@ -876,6 +1135,27 @@ class ikManager():
 
     #-------------------------------------set
     def set_joint_axis(self , joint_object , primary_axis , other_axis = None , auto_set_other = True):
+        """등록된 joint의 주축과 보조 축을 변경한다.
+
+        주축은 뼈 길이 방향으로 사용하는 축이다. 저장할 때에는 모든 축을
+        대문자로 바꾼다. 보조 축을 빈 목록으로 넘기면 비워 둘 수 있다.
+
+        Args:
+            joint_object (str): ``define_joint()``로 등록된 joint 이름.
+            primary_axis (str): ``'X'``, ``'Y'``, ``'Z'`` 중 하나. 소문자도 가능하다.
+            other_axis (list[str] 또는 tuple[str] 또는 None): 지정할 보조 축 두 개.
+            auto_set_other (bool): True이면 보조 축이 None이거나 주축과 겹칠 때
+                주축을 제외한 두 축을 채운다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: joint를 찾을 수 없거나 축 구성이 유효하지 않은 경우.
+
+        Example:
+            >>> manager.set_joint_axis('elbow_JNT', 'X', ('Y', 'Z'))
+        """
         pre_method_name = "set_joint_axis"
 
 
@@ -929,6 +1209,23 @@ class ikManager():
         )
 
     def set_joint_length(self , joint_object , length = None ):
+        """등록된 joint에서 사용할 한 구간의 기본 길이와 방향을 저장한다.
+
+        자동 계산은 첫 번째 직접 자식 joint와의 월드 좌표 거리로 구한다.
+        자식 joint가 없으면 기본 길이는 0이다. 자동 계산에서는 자식의 주축
+        translate 값이 음수인지 보고 ``minus_value``에 ``-1`` 또는 ``1``을 저장한다.
+
+        Args:
+            joint_object (str): 길이를 기록할 등록된 joint 이름.
+            length (int 또는 float 또는 None): 수동으로 저장할 길이. ``None``이면 자동 계산.
+                수동 길이를 쓰면 방향값은 기본값인 ``1``로 저장된다.
+
+        Returns:
+            int 또는 float: ``default_length``에 저장한 길이.
+
+        Raises:
+            ValueError: joint가 등록되지 않았거나 수동 길이가 숫자가 아닌 경우.
+        """
         method_name = "set_joint_length"
         set_length = 0
         set_minus_axis = 1
@@ -962,6 +1259,22 @@ class ikManager():
         return set_length
     
     def set_joint_node(self , joint_object , output_node_name , slider_node_name = None):
+        """joint를 구동하는 데 사용할 출력 노드 이름을 등록한다.
+
+        이름은 ``work_plan['joints'][joint_object]``의 ``output_node``와
+        ``slider_add_node``에 각각 들어간다. 씬의 실제 노드 생성은 별도 단계다.
+
+        Args:
+            joint_object (str): 작업계획에 등록된 joint 이름.
+            output_node_name (str): joint로 값을 보낼 예정 노드의 이름.
+            slider_node_name (str 또는 None): slider 값을 더할 예정 노드의 이름. 생략 가능.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: joint가 등록되지 않았거나 노드 이름이 문자열이 아닌 경우.
+        """
         method_name = "set_joint_node"
         self._joint_raise(joint_object , method_name , True)
         self._exist_object_raise(output_node_name , method_name , False , True)
@@ -977,6 +1290,26 @@ class ikManager():
         self.work_plan["joints"][joint_object].update(data)
 
     def set_joint_function(self, joint_object , stretch = False , volume = False , slider = False ):
+        """joint에서 사용할 신장, 볼륨 보정, slider 옵션을 지정한다.
+
+        세 옵션을 한 번에 저장한다. 이미 켜져 있던 옵션도 다음 호출에서
+        생략하면 기본값인 False로 저장되므로, 유지할 옵션은 다시 넘겨야 한다.
+
+        Args:
+            joint_object (str): 작업계획에 등록된 joint 이름.
+            stretch (bool): True이면 joint에 신장 연결을 사용하도록 표시한다.
+            volume (bool): True이면 볼륨 보정 연결을 사용하도록 표시한다.
+            slider (bool): True이면 slider 연결을 사용하도록 표시한다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: joint가 등록되지 않았거나 옵션에 bool 이외의 값이 전달된 경우.
+
+        Example:
+            >>> manager.set_joint_function('elbow_JNT', stretch=True, slider=True)
+        """
         method_name = "set_joint_function"
         self._joint_raise(joint_object , method_name , True)
 
@@ -998,6 +1331,24 @@ class ikManager():
         self.work_plan["joints"][joint_object].update(data)
 
     def set_connect_slider_to_joint(self , attr_name , joint_object):
+        """slider 계획의 연결 대상 목록에 joint를 등록한다.
+
+        ``destination_joint``는 slider 값이 전달될 joint 이름 목록이다.
+        같은 joint가 여러 번 들어가도 하나만 남긴다. 목록 순서에는 의존하지 않는다.
+
+        Args:
+            attr_name (str): ``add_slider_attr()``로 먼저 등록한 slider 속성 이름.
+            joint_object (str): slider 값을 받을 등록된 joint 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: slider 속성이나 joint를 작업계획에서 찾을 수 없는 경우.
+
+        Example:
+            >>> manager.set_connect_slider_to_joint('elbowSlide', 'elbow_JNT')
+        """
         method_name = "set_connect_slider_to_joint"
         self._exist_object_raise(attr_name, method_name , False , True )
 
@@ -1014,6 +1365,26 @@ class ikManager():
         self.work_plan["slider_attr_plan"][attr_name]["destination_joint"]= get_work_joints
 
     def set_scale_default(self , names , scale_attr = ".scaleX" , default_name ="scale_default" ):
+        """신장 계산에 사용할 기준 스케일 속성을 등록한다.
+
+        지정한 노드의 스케일 속성이 존재하면 기존 노드를 사용한다. 해당 속성을
+        찾을 수 없으면 새 transform을 생성한다. ``work_plan['scale_default']``에는
+        노드 이름과 속성 이름을 붙인 플러그 문자열이 저장된다. 예: ``'rig_CTRL.scaleX'``.
+
+        Args:
+            names (str 또는 None): 스케일을 읽을 기존 노드 이름.
+            scale_attr (str): 점으로 시작하는 속성 이름. 기본값은 ``'.scaleX'``.
+            default_name (str): 기존 속성을 찾지 못했을 때 만들 transform 이름.
+
+        Returns:
+            str: 사용하거나 생성한 노드의 이름.
+
+        Raises:
+            RuntimeError: Maya에서 필요한 transform을 생성할 수 없는 경우.
+
+        Example:
+            >>> node = manager.set_scale_default('rig_CTRL')
+        """
         method_name = "set_scale_default"
         scale_default = None
         if names and cmds.objExists(names + scale_attr):
@@ -1028,6 +1399,27 @@ class ikManager():
 
 
     def set_pv_point(self , names , pos = None , pv_constraint = None):
+        """PV 위치에 사용할 씬 오브젝트와 대상 IK Handle을 등록한다.
+
+        지정한 이름의 오브젝트가 있으면 사용하고, 없으면 locator를 만든다.
+        좌표를 넘기면 Maya 씬에서 월드 위치를 변경한다. 대상 IK Handle은
+        나중에 연결할 수 있도록 ``work_plan['pv_point']``에 기록한다.
+
+        Args:
+            names (str): 가져오거나 만들 PV 오브젝트의 이름.
+            pos (list 또는 tuple 또는 None): 월드 좌표 ``(x, y, z)``.
+                ``None``이면 위치를 따로 설정하지 않는다.
+            pv_constraint (str 또는 None): PV가 대상으로 삼을 기존 IK Handle의 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 이름, 좌표 또는 대상 IK Handle이 유효하지 않은 경우.
+
+        Example:
+            >>> manager.set_pv_point('elbow_PV_LOC', (2, 4, 0), pv_constraint='arm_IKH')
+        """
         method_name = "define_pv_point"
         self._exist_object_raise(names , method_name , False , True)
 
@@ -1057,6 +1449,30 @@ class ikManager():
             cmds.xform(self.work_plan["pv_point"]["name"], ws=True, t=pos)
 
     def set_ikHandle(self , names , start_joint , end_joint , set_type = "ikRPsolver", add_flag = None):
+        """씬에 IK Handle을 만들고 실제 노드 정보를 작업계획에 등록한다.
+
+        IK Handle은 끝부분을 움직여 연결된 joint 체인의 자세를 제어하는 Maya 노드다.
+        Maya가 반환한 실제 핸들 이름을 ``work_plan['ik_handles']``의 키로 쓰고,
+        끝점 제어에 쓰는 effector 이름, solver, 시작·끝 joint를 함께 저장한다.
+
+        Args:
+            names (str): 새 IK Handle에 요청할 이름.
+            start_joint (str): 체인의 시작 joint. 작업계획에 먼저 등록한다.
+            end_joint (str): 체인의 끝 joint. 작업계획에 먼저 등록한다.
+            set_type (str): 사용할 solver 이름. ``'ikRPsolver'`` 또는 ``'ikSCsolver'``.
+            add_flag (dict 또는 None): Maya 생성 명령에 넘길 추가 옵션.
+                이미 정한 이름, solver, 시작점, 끝점을 다시 지정하는 옵션은 사용할 수 없다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 입력 이름, joint, solver 또는 추가 옵션이 유효하지 않은 경우.
+            RuntimeError: Maya가 지정한 체인에 IK Handle을 생성할 수 없는 경우.
+
+        Example:
+            >>> manager.set_ikHandle('arm_IKH', 'upper_JNT', 'wrist_JNT')
+        """
         method_name = "set_ikHandle"
         self.ikType = ["ikRPsolver" , "ikSCsolver"]
         self._exist_object_raise(names , method_name , False , True)
@@ -1102,6 +1518,28 @@ class ikManager():
         self.work_plan["ik_handles"].update({ik_handle  : ik_work_plan })
 
     def set_locator(self, names , object_or_pos = None ):
+        """씬에 locator를 만들고 Maya가 반환한 이름을 돌려준다.
+
+        locator는 씬에서 위치를 표시하는 오브젝트다. ``None``이면 새 locator는
+        기본 위치에 생성된다. 현재 구현에서 기존 객체 이름을 넘기면 위치 조회는
+        Maya에서 선택된 객체를 기준으로 한다.
+
+        Args:
+            names (str): 생성할 locator에 요청할 이름.
+            object_or_pos (str 또는 list 또는 tuple 또는 None): 위치를 정할 입력.
+                현재 구현에서는 숫자 리스트와 튜플이 Maya의 이름 검사에서 거부된다.
+
+        Returns:
+            str: 생성된 locator의 transform 이름.
+
+        Raises:
+            ValueError: 요청한 locator 이름이 문자열이 아닌 경우.
+            TypeError: 숫자 좌표 리스트나 튜플을 객체 이름 검사에 넘기게 되는 경우.
+            RuntimeError: 씬에 참조할 선택이 없거나 locator를 생성할 수 없는 경우.
+
+        Example:
+            >>> locator = manager.set_locator('start_LOC')
+        """
         method_name = "set_locator"
         self._exist_object_raise(names,method_name , False , True)
         pos_t = None
@@ -1126,18 +1564,99 @@ class ikManager():
 
 
     def set_stretch_distance(self , names , start_locater , end_locater ):
+        """시작 locator와 끝 locator 사이의 거리를 잴 노드를 만든다.
+
+        씬에 거리 노드를 만들고 locator의 월드 좌표를 연결한다. 두 위치 중
+        하나가 움직이면 거리값이 갱신된다. 만든 거리 노드와 입력 locator들의
+        정보는 ``work_plan['distance']['stretch_distance']``에 저장된다.
+
+        Args:
+            names (str): 생성할 거리 노드에 요청할 이름.
+            start_locater (str): 시작 위치의 locator transform 또는 shape 이름.
+            end_locater (str): 끝 위치의 locator transform 또는 shape 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 두 입력 중 하나를 locator로 찾을 수 없는 경우.
+
+        Example:
+            >>> manager.set_stretch_distance('stretch_DIST', 'start_LOC', 'end_LOC')
+        """
         self._set_distance_plan("stretch_distance", names, start_locater, end_locater)
 
     def set_start_pv_distance(self , names , start_locater , end_locater ):
-        """시작 locator에서 PV locator까지의 거리를 설정한다."""
+        """시작 locator와 PV locator 사이의 거리를 잴 노드를 만든다.
+
+        씬에 거리 노드를 만들고 locator의 월드 좌표를 연결한다. 두 위치 중
+        하나가 움직이면 거리값이 갱신된다. 만든 거리 노드와 입력 locator들의
+        정보는 ``work_plan['distance']['start_pv_distance']``에 저장된다.
+
+        Args:
+            names (str): 생성할 거리 노드에 요청할 이름.
+            start_locater (str): 시작 위치의 locator transform 또는 shape 이름.
+            end_locater (str): PV 위치의 locator transform 또는 shape 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 두 입력 중 하나를 locator로 찾을 수 없는 경우.
+
+        Example:
+            >>> manager.set_start_pv_distance('startPv_DIST', 'start_LOC', 'pv_LOC')
+        """
         self._set_distance_plan("start_pv_distance", names, start_locater, end_locater)
         
     def set_end_pv_distance(self , names , start_locater , end_locater ):
-        """PV locator에서 끝 locator까지의 거리를 설정한다."""
+        """PV locator와 끝 locator 사이의 거리를 잴 노드를 만든다.
+
+        씬에 거리 노드를 만들고 locator의 월드 좌표를 연결한다. 두 위치 중
+        하나가 움직이면 거리값이 갱신된다. 만든 거리 노드와 입력 locator들의
+        정보는 ``work_plan['distance']['end_pv_distance']``에 저장된다.
+
+        Args:
+            names (str): 생성할 거리 노드에 요청할 이름.
+            start_locater (str): PV 위치의 locator transform 또는 shape 이름.
+            end_locater (str): 끝 위치의 locator transform 또는 shape 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 두 입력 중 하나를 locator로 찾을 수 없는 경우.
+
+        Example:
+            >>> manager.set_end_pv_distance('endPv_DIST', 'pv_LOC', 'end_LOC')
+        """
         self._set_distance_plan("end_pv_distance", names, start_locater, end_locater)
 
     #------------------------------------------------------------------------get
     def get_correct_pv_pos(self , start_pos , middle_pos , end_pos , scalar = 1):
+        """시작, 중간, 끝 joint의 좌표를 이용해 PV를 배치할 위치를 계산한다.
+
+        중간점을 시작→끝 직선에 내려 찍은 점을 구한다. 그 점에서 원래 중간점으로
+        향하는 방향을 찾고, 중간점에서 그 방향으로 더 이동한 좌표를 반환한다.
+        이 함수는 좌표만 계산하므로 반환값을 ``set_pv_point()``에 넘겨 배치할 수 있다.
+
+        Args:
+            start_pos (list 또는 tuple): 시작점의 좌표 ``(x, y, z)``.
+            middle_pos (list 또는 tuple): 중간점의 좌표 ``(x, y, z)``.
+            end_pos (list 또는 tuple): 끝점의 좌표 ``(x, y, z)``.
+            scalar (int 또는 float): 중간점에서 이동할 거리에 곱할 값. 기본값은 ``1``.
+
+        Returns:
+            list[float]: 계산한 PV 위치 ``[x, y, z]``.
+
+        Raises:
+            ValueError: 좌표가 숫자 3개로 구성되지 않았거나 ``scalar``가 숫자가 아닌 경우.
+            ZeroDivisionError: 시작점과 끝점이 같아 방향을 구할 수 없는 경우.
+
+        Example:
+            >>> manager.get_correct_pv_pos((0, 0, 0), (1, 1, 0), (2, 0, 0))
+            [1.0, 2.0, 0.0]
+        """
         method_name = "get_correct_pv_pos"
 
         for varname , vector in [("start_pos" , start_pos) , ("middle_pos" , middle_pos) , ("end_pos" , end_pos)]:
@@ -1175,6 +1694,30 @@ class ikManager():
 
     #------------------------------------------------------------------------add
     def add_stretch_attr(self , target , attr_name, set_range_node_name , min =0 , max = 10  ):
+        """신장 강도를 조절할 숫자 속성을 추가하고 기록한다.
+
+        속성이 없으면 씬에 만들고, 이미 있으면 최소·최대 제한을 조정한다.
+        ``setRange``는 한 범위의 숫자를 다른 범위로 변환하는 노드다.
+        여기서는 이름과 범위를 ``work_plan['stretch_switch_attr']``에 기록한다.
+        검사 시에는 이 변환에 사용할 숫자 범위가 필요하다.
+
+        Args:
+            target (str): 속성을 추가할 기존 Maya 오브젝트 이름.
+            attr_name (str): 새 속성의 이름. 예를 들어 ``'stretch'``.
+            set_range_node_name (str): 빌드에서 사용할 setRange 노드의 이름.
+            min (int 또는 float 또는 None): 속성의 최소값. 기본값은 ``0``.
+            max (int 또는 float 또는 None): 속성의 최대값. 기본값은 ``10``.
+                Maya 속성의 제한을 없애려면 해당 인자로 ``None``을 넘긴다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 대상, 속성 이름 또는 숫자 범위가 유효하지 않은 경우.
+
+        Example:
+            >>> manager.add_stretch_attr('arm_IK_CTRL', 'stretch', 'stretch_SR')
+        """
         method_name = "add_stretch_attr"
 
         self._exist_object_raise(target , method_name ,True , True)
@@ -1194,6 +1737,30 @@ class ikManager():
         self.work_plan["stretch_switch_attr"].update(data)
 
     def add_pv_stretch_attr(self , target , attr_name, set_range_node_name , min =0 , max = 10  ):
+        """PV 신장 강도를 조절할 숫자 속성을 추가하고 기록한다.
+
+        속성이 없으면 씬에 만들고, 이미 있으면 최소·최대 제한을 조정한다.
+        ``setRange``는 한 범위의 숫자를 다른 범위로 변환하는 노드다.
+        여기서는 이름과 범위를 ``work_plan['pv_stretch_attr']``에 기록한다.
+        검사 시에는 이 변환에 사용할 숫자 범위가 필요하다.
+
+        Args:
+            target (str): 속성을 추가할 기존 Maya 오브젝트 이름.
+            attr_name (str): 새 속성의 이름. 예를 들어 ``'stretch'``.
+            set_range_node_name (str): 빌드에서 사용할 setRange 노드의 이름.
+            min (int 또는 float 또는 None): 속성의 최소값. 기본값은 ``0``.
+            max (int 또는 float 또는 None): 속성의 최대값. 기본값은 ``10``.
+                Maya 속성의 제한을 없애려면 해당 인자로 ``None``을 넘긴다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 대상, 속성 이름 또는 숫자 범위가 유효하지 않은 경우.
+
+        Example:
+            >>> manager.add_pv_stretch_attr('arm_IK_CTRL', 'pvStretch', 'pvStretch_SR')
+        """
         method_name = "add_pv_stretch_attr"
         
         self._exist_object_raise(target , method_name ,True , True)
@@ -1213,6 +1780,30 @@ class ikManager():
         self.work_plan["pv_stretch_attr"].update(data)
 
     def add_volume_attr(self , target , attr_name ,set_range_node_name , min =0 , max = 10  ):
+        """볼륨 보존 강도를 조절할 숫자 속성을 추가하고 기록한다.
+
+        속성이 없으면 씬에 만들고, 이미 있으면 최소·최대 제한을 조정한다.
+        ``setRange``는 한 범위의 숫자를 다른 범위로 변환하는 노드다.
+        여기서는 이름과 범위를 ``work_plan['volume_switch_attr']``에 기록한다.
+        검사 시에는 이 변환에 사용할 숫자 범위가 필요하다.
+
+        Args:
+            target (str): 속성을 추가할 기존 Maya 오브젝트 이름.
+            attr_name (str): 새 속성의 이름. 예를 들어 ``'stretch'``.
+            set_range_node_name (str): 빌드에서 사용할 setRange 노드의 이름.
+            min (int 또는 float 또는 None): 속성의 최소값. 기본값은 ``0``.
+            max (int 또는 float 또는 None): 속성의 최대값. 기본값은 ``10``.
+                Maya 속성의 제한을 없애려면 해당 인자로 ``None``을 넘긴다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 대상, 속성 이름 또는 숫자 범위가 유효하지 않은 경우.
+
+        Example:
+            >>> manager.add_volume_attr('arm_IK_CTRL', 'volume', 'volume_SR')
+        """
         method_name = "add_volume_attr"
 
         self._exist_object_raise(target , method_name ,True , True)
@@ -1232,6 +1823,30 @@ class ikManager():
         self.work_plan["volume_switch_attr"].update(data)
 
     def add_volume_offset_attr(self, target , attr_name , set_range_node_name = None , min = None , max = None , result_max = None):
+        """볼륨을 추가 보정할 속성을 씬에 만들고 계획에 저장한다.
+
+        ``min``과 ``max``는 Maya 속성의 제한으로 각각 적용된다. 두 범위값,
+        ``result_max``, ``set_range_node_name``을 모두 제공하면 변환 정보도
+        ``work_plan['volume_offset_attr']``에 저장한다. 속성만 따로 추가할 수 있다.
+
+        Args:
+            target (str): 속성을 추가할 기존 Maya 오브젝트 이름.
+            attr_name (str): 새 속성의 이름.
+            set_range_node_name (str 또는 None): 빌드에서 사용할 setRange 노드 이름.
+            min (int 또는 float 또는 None): 속성의 최소 제한과 매핑의 입력 시작값.
+            max (int 또는 float 또는 None): 속성의 최대 제한과 매핑의 입력 끝값.
+            result_max (int 또는 float 또는 None): 입력이 ``max``에 도달할 때의 출력값.
+                매핑 계획에서는 ``set_ratio``라는 키에 저장된다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 대상이 없거나 속성 이름 또는 제한값이 잘못된 경우.
+
+        Example:
+            >>> manager.add_volume_offset_attr('arm_IK_CTRL', 'volumeOffset', min=0, max=10)
+        """
         method_name = "add_volume_offset_attr"
         self._exist_object_raise(target , method_name ,True , True)
         self._exist_object_raise(attr_name, method_name , False , True )
@@ -1265,6 +1880,31 @@ class ikManager():
         self.work_plan["volume_offset_attr"].update(data)
 
     def add_slider_attr(self ,  target , attr_name  , set_range_node_name = None , min = None , max = None ,result_max = None):
+        """씬에 slider 속성을 만들고 연결 대상 목록을 준비한다.
+
+        같은 속성 이름으로 다시 호출하면 해당 slider 계획이 새 항목으로 교체된다.
+        대상 joint를 연결할 계획은 ``set_connect_slider_to_joint()``로 등록한다.
+        두 범위값, 출력값, 노드 이름을 함께 넘기면 setRange 계획도 저장한다.
+
+        Args:
+            target (str): 속성을 추가할 기존 Maya 오브젝트 이름.
+            attr_name (str): 새 속성의 이름.
+            set_range_node_name (str 또는 None): 빌드에서 사용할 setRange 노드 이름.
+            min (int 또는 float 또는 None): 속성의 최소 제한과 매핑의 입력 시작값.
+            max (int 또는 float 또는 None): 속성의 최대 제한과 매핑의 입력 끝값.
+            result_max (int 또는 float 또는 None): 입력이 ``max``에 도달할 때의 출력값.
+                매핑 계획에서는 ``set_ratio``라는 키에 저장된다.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 대상이 없거나 속성 이름 또는 제한값이 잘못된 경우.
+
+        Example:
+            >>> manager.add_slider_attr('arm_IK_CTRL', 'elbowSlide')
+            >>> manager.set_connect_slider_to_joint('elbowSlide', 'elbow_JNT')
+        """
         
         method_name = "add_slider_attr"
         self._exist_object_raise(target , method_name ,True , True)
@@ -1297,7 +1937,58 @@ class ikManager():
 
     #------------------------------------------------------------------------check
 
+    def check_all_plan(self):
+        """현재 작업계획을 기존 검사 메서드 여덟 개로 확인한다.
+
+        스케일, 속성, core 노드, 거리, slider, joint, 컨트롤, IK Handle을 순서대로
+        검사한다. 각 메서드의 출력은 끄고, 반환된 메시지를 줄바꿈으로 이어서
+        마지막에 한 번 출력한다.
+
+        Returns:
+            str: 모든 오류를 모은 문자열. 모두 통과하면 출력 없이 ``''``를 반환한다.
+
+        Example:
+            >>> errors = manager.check_all_plan()
+            >>> if not errors:
+            ...     print('검사 통과')
+        """
+        checks = (
+            self.check_scaling,
+            self.check_attr,
+            self.check_core_node,
+            self.check_distance,
+            self.check_slider_attr,
+            self.check_joints,
+            self.check_ctrl,
+            self.check_ikhandle,
+        )
+        errors = []
+
+        # 각 검사의 개별 출력은 끄고, 반환된 오류 메시지만 모은다.
+        for check in checks:
+            message = check(run_print=False)
+            if message:
+                errors.append(message)
+
+        # 오류가 있으면 한 번에 출력한다. 모두 통과하면 빈 문자열을 반환한다.
+        string = u"\n".join(errors)
+        if string:
+            print(string)
+        return string
+
     def check_scaling(self, run_print=True):
+        """기준 스케일 속성과 스케일 보정 노드 이름을 검사한다.
+
+        기준 스케일은 ``rig_CTRL.scaleX``처럼 씬에 존재하는 ``노드.속성``을
+        가리켜야 한다. 보정 노드는 앞으로 생성할 항목이므로 이름이 입력됐는지
+        확인한다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_scaling"
         scaleDefault = self.work_plan.get("scale_default")
         scaling_node = self.work_plan["core_node"].get("scaling_node")
@@ -1323,6 +2014,18 @@ class ikManager():
         return string
 
     def check_attr(self , run_print=True ):
+        """신장과 볼륨용 속성 및 setRange 계획을 검사한다.
+
+        신장, PV 신장, 볼륨 스위치가 참조하는 ``노드.속성``이 실제로 있는지
+        확인한다. 매핑의 범위값은 숫자, 예정 setRange 이름은 문자열이어야 한다.
+        볼륨 offset은 선택 항목이며, 속성만 추가하는 형태도 허용한다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_attr"
         errors = []
 
@@ -1363,30 +2066,91 @@ class ikManager():
         return string
 
     def check_core_node(self, run_print=True ):
+        """등록한 기능에 필요한 core 노드 이름과 PV 신장 설정을 검사한다.
+
+        stretch blend가 지정되면 scaling, ratio, condition을 확인한다.
+        volume blend와 ratio가 모두 지정되면 divide, power, offset을 확인한다.
+        PV 신장은 각 구간의 노드 이름과 등록된 대상 joint를 확인한다.
+        예정 노드 이름은 생성 전에 검사할 수 있고, 실제 PV 거리 노드는
+        ``check_distance()``에서 확인한다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_core_node"
         errors = []
 
-        core_node_data = self.work_plan.get("core_node")
-        task_keys = ("scaling_node" ,"ratio_node","stretch_blend_node","pv_stretch_blend_node","volume_blend_node","volume_divide_node","volume_power_node","volume_offset_node" )
+        core_node_data = self.work_plan["core_node"]
+        stretch_blend_node = core_node_data.get("stretch_blend_node")
+        volume_blend_node = core_node_data.get("volume_blend_node")
+        ratio_node = core_node_data.get("ratio_node")
+        task_keys = []
 
-        for task_key in task_keys:
-            isData = core_node_data.get(task_key)
-            # core 노드는 빌드에서 만들 예정이므로 이름만 검사한다.
-            message = self._check_item(isData, method_name, task_key, check_exist=False, run_print=False)
-            if not message and not isData.strip():
-                message = u"> ikManager.{} : {}의 노드 이름이 비어 있습니다.".format(method_name, task_key)
+        # stretch blend를 지정했을 때 scaling, ratio, condition이 필요하다.
+        if stretch_blend_node is not None:
+            task_keys.extend(("stretch_blend_node", "scaling_node", "ratio_node"))
+
+        # volume의 계산 노드는 volume blend와 ratio가 모두 있을 때 검사한다.
+        if volume_blend_node is not None:
+            task_keys.append("volume_blend_node")
+            if ratio_node is not None:
+                if "ratio_node" not in task_keys:
+                    task_keys.append("ratio_node")
+                task_keys.extend(("volume_divide_node", "volume_power_node", "volume_offset_node"))
+
+        node_names = [(key, core_node_data.get(key)) for key in task_keys]
+        if stretch_blend_node is not None:
+            condition_node = core_node_data.get("condition_node")
+            if not isinstance(condition_node, dict):
+                errors.append(u"> ikManager.{} : condition_node는 딕셔너리여야 합니다.".format(method_name))
+            else:
+                node_names.append(("condition_node.name", condition_node.get("name")))
+                operation = condition_node.get("operation")
+                if isinstance(operation, bool) or not isinstance(operation, int):
+                    errors.append(u"> ikManager.{} : condition_node.operation은 정수여야 합니다.".format(method_name))
+
+        # 등록된 PV 거리마다 예정 노드 이름과 실제 대상 joint를 확인한다.
+        pv_stretch_data = core_node_data.get("pv_stretch_data")
+        if pv_stretch_data is not None and not isinstance(pv_stretch_data, dict):
+            errors.append(u"> ikManager.{} : pv_stretch_data는 딕셔너리여야 합니다.".format(method_name))
+        elif pv_stretch_data:
+            distance_keys = ("start_pv_distance", "end_pv_distance")
+            for distance_key, data in pv_stretch_data.items():
+                label = u"pv_stretch_data.{}".format(distance_key)
+                if distance_key not in distance_keys:
+                    errors.append(u"> ikManager.{} : {}는 유효한 PV 거리 키가 아닙니다.".format(method_name, label))
+                    continue
+                if not isinstance(data, dict):
+                    errors.append(u"> ikManager.{} : {}는 딕셔너리여야 합니다.".format(method_name, label))
+                    continue
+
+                for key in ("pv_ratio_node", "pv_blend"):
+                    node_names.append((u"{}.{}".format(label, key), data.get(key)))
+
+                destination_joint = data.get("destination_joint")
+                joint_label = u"{}.destination_joint".format(label)
+                message = self._check_item(destination_joint, method_name, joint_label, run_print=False)
+                if message:
+                    errors.append(message)
+                    continue
+
+                joint_paths = cmds.ls(destination_joint, long=True, objectsOnly=True) or []
+                if (
+                    destination_joint not in self.work_plan["joints"] or "." in destination_joint
+                    or not len(joint_paths) == 1 or not cmds.nodeType(joint_paths[0]) == "joint"
+                ):
+                    errors.append(u"> ikManager.{} : {}는 등록된 joint여야 합니다.".format(method_name, joint_label))
+
+        # 빌드에서 생성할 노드이므로 이름을 확인한다.
+        for label, node_name in node_names:
+            message = self._check_item(node_name, method_name, label, check_exist=False, run_print=False)
+            if not message and not node_name.strip():
+                message = u"> ikManager.{} : {}의 노드 이름이 비어 있습니다.".format(method_name, label)
             if message:
                 errors.append(message)
-
-        condition_node = core_node_data["condition_node"]
-        condition_name = condition_node.get("name")
-        operation = condition_node.get("operation")
-        # condition을 설정했다면 이름과 operation을 함께 확인한다.
-        if condition_name is not None or operation is not None:
-            if not isinstance(condition_name, self.string_type) or not condition_name.strip():
-                errors.append(u"> ikManager.{} : condition_node.name은 노드 이름이어야 합니다.".format(method_name))
-            if isinstance(operation, bool) or not isinstance(operation, int):
-                errors.append(u"> ikManager.{} : condition_node.operation은 정수여야 합니다.".format(method_name))
 
         string = u"\n".join(errors)
         if run_print and string:
@@ -1394,15 +2158,34 @@ class ikManager():
         return string
 
     def check_distance(self , run_print = True):
+        """거리 노드와 locator가 씬에 있고 전체 길이가 숫자인지 검사한다.
+
+        시작점과 끝점 사이를 재는 stretch 거리와 ``joint_total_length``는
+        항상 확인한다. PV 거리는 설정했거나 PV 신장이 참조한 구간만 확인한다.
+        예를 들어 앞 구간만 등록하면 뒤 구간 거리를 비워 둘 수 있다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_distance"
         errors = []
         distance_data = self.work_plan["distance"]
+        pv_stretch_data = self.work_plan["core_node"].get("pv_stretch_data")
+        if not isinstance(pv_stretch_data, dict):
+            pv_stretch_data = {}
         tasks = ("stretch_distance", "start_pv_distance", "end_pv_distance")
 
         for task_key in tasks:
             data = distance_data[task_key]
-            # PV 거리 항목은 설정된 경우에만 검사한다.
-            if task_key != "stretch_distance" and all(value is None for value in data.values()):
+            # PV stretch가 참조하는 구간은 거리 설정이 비어 있어도 검사한다.
+            if (
+                not task_key == "stretch_distance"
+                and task_key not in pv_stretch_data
+                and all(value is None for value in data.values())
+            ):
                 continue
 
             for key in ("name","transform","start_locator","start_transform","end_locator","end_transform" ):
@@ -1422,6 +2205,18 @@ class ikManager():
         return string
     
     def check_slider_attr(self, run_print = True):
+        """등록된 slider의 속성, 선택 매핑값, 연결 대상 joint를 검사한다.
+
+        ``min``, ``max``, ``set_range_node``, ``set_ratio``는 각각 선택 항목이다.
+        ``None``은 건너뛰고 지정한 값의 타입을 확인한다. 연결 대상이 있다면
+        씬에 존재하고 ``define_joint()``로 등록된 joint인지 확인한다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_slider_attr"
         errors = []
         slider_data = self.work_plan["slider_attr_plan"]
@@ -1437,16 +2232,17 @@ class ikManager():
                 attr_error = self._check_item(u"{}.{}".format(target, attr_name), method_name, label, run_print=False)
             errors.extend(message for message in (target_error, attr_error) if message)
 
-            # 매핑이 지정된 경우에만 setRange 이름과 숫자 범위를 검사한다.
+            # 매핑 항목은 각각 선택 사항이다. 값을 지정한 항목만 검사한다.
             mapping_keys = ("min", "max", "set_range_node", "set_ratio")
-            if any(attr_data.get(key) is not None for key in mapping_keys):
-                for key in mapping_keys:
-                    value = attr_data.get(key)
-                    if key == "set_range_node":
-                        if not isinstance(value, self.string_type) or not value.strip():
-                            errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
-                    elif isinstance(value, bool) or not isinstance(value, (int, float)):
-                        errors.append(u"> ikManager.{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
+            for key in mapping_keys:
+                value = attr_data.get(key)
+                if value is None:
+                    continue
+                if key == "set_range_node":
+                    if not isinstance(value, self.string_type) or not value.strip():
+                        errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
+                elif isinstance(value, bool) or not isinstance(value, (int, float)):
+                    errors.append(u"> ikManager.{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
 
             # 지정된 연결 대상은 씬에 있고 작업계획에 등록된 joint여야 한다.
             destination_joints = attr_data.get("destination_joint")
@@ -1462,7 +2258,7 @@ class ikManager():
                 joint_paths = cmds.ls(joint, long=True, objectsOnly=True) or []
                 if (
                     joint not in self.work_plan["joints"] or "." in joint
-                    or len(joint_paths) != 1 or cmds.nodeType(joint_paths[0]) != "joint"
+                    or not len(joint_paths) == 1 or not cmds.nodeType(joint_paths[0]) == "joint"
                 ):
                     errors.append(u"> ikManager.{} : {}는 등록된 joint여야 합니다.".format(method_name, label))
 
@@ -1472,6 +2268,18 @@ class ikManager():
         return string
 
     def check_joints(self, run_print=True):
+        """등록된 joint와 각 joint의 설정값을 검사한다.
+
+        등록 항목이 있어야 하며, 노드 이름은 씬의 joint 하나를 가리켜야 한다.
+        주축·보조 축, 기본 길이, 방향값, 연결 옵션을 확인한다. 말단 joint에는
+        길이 0을 허용하며, 출력 노드 이름은 지정된 경우에만 검사한다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_joints"
         joints = self.work_plan["joints"]
         errors = []
@@ -1487,10 +2295,10 @@ class ikManager():
                 errors.append(message)
             else:
                 joint_paths = cmds.ls(joint_object, long=True, objectsOnly=True) or []
-                if "." in joint_object or len(joint_paths) != 1 or cmds.nodeType(joint_paths[0]) != "joint":
+                if "." in joint_object or not len(joint_paths) == 1 or not cmds.nodeType(joint_paths[0]) == "joint":
                     errors.append(u"> ikManager.{} : {}는 하나의 joint여야 합니다.".format(method_name, joint_object))
 
-            if joint_data.get("name") != joint_object:
+            if not joint_data.get("name") == joint_object:
                 errors.append(u"> ikManager.{} : {}.name이 등록 이름과 일치해야 합니다.".format(method_name, joint_object))
 
             # 보조 축은 생략할 수 있다. 지정한 경우에는 주축과 다른 두 축이어야 한다.
@@ -1502,9 +2310,9 @@ class ikManager():
             if not isinstance(other_axis, (list, tuple)):
                 errors.append(u"> ikManager.{} : {}.other_axis는 목록이어야 합니다.".format(method_name, joint_object))
             elif other_axis:
-                if len(other_axis) != 2 or any(axis not in self.axis for axis in other_axis):
+                if not len(other_axis) == 2 or any(axis not in self.axis for axis in other_axis):
                     errors.append(u"> ikManager.{} : {}.other_axis에는 축 두 개가 필요합니다.".format(method_name, joint_object))
-                elif primary_axis in self.axis and len({axis.upper() for axis in tuple(other_axis) + (primary_axis,)}) != 3:
+                elif primary_axis in self.axis and not len({axis.upper() for axis in tuple(other_axis) + (primary_axis,)}) == 3:
                     errors.append(u"> ikManager.{} : {}의 주축과 보조 축은 서로 달라야 합니다.".format(method_name, joint_object))
 
             # 말단 joint의 길이 0도 유효하다. 방향은 minus_value에 따로 저장한다.
@@ -1532,6 +2340,17 @@ class ikManager():
         return string
 
     def check_ctrl(self, run_print=True):
+        """등록된 컨트롤 이름이 씬의 transform 하나를 가리키는지 확인한다.
+
+        ``work_plan['ctrl']``에서 이름을 읽는다. 이름이 비었거나 여러 오브젝트와
+        일치하면 오류다. ``arm_CTRL.translateX``처럼 속성을 가리키는 값도 거부한다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_ctrl"
         ctrl = self.work_plan.get("ctrl")
 
@@ -1540,7 +2359,7 @@ class ikManager():
         if not string:
             # 속성 이름을 거르고, 하나의 transform 노드인지 확인한다.
             ctrl_paths = cmds.ls(ctrl, long=True, objectsOnly=True) or []
-            if "." in ctrl or len(ctrl_paths) != 1 or not cmds.objectType(ctrl_paths[0], isAType="transform"):
+            if "." in ctrl or not len(ctrl_paths) == 1 or not cmds.objectType(ctrl_paths[0], isAType="transform"):
                 string = u"> ikManager.{} : ctrl은 하나의 transform이어야 합니다.".format(method_name)
 
         if run_print and string:
@@ -1548,6 +2367,18 @@ class ikManager():
         return string
 
     def check_ikhandle(self, run_print=True):
+        """등록된 IK Handle 계획과 선택적인 PV 설정을 검사한다.
+
+        핸들, effector, 시작·끝 joint의 이름과 씬 노드 타입을 확인한다.
+        계획에 적힌 solver 이름은 허용 목록과 비교한다. PV 대상 핸들이 있으면
+        Maya에서 그 핸들의 실제 solver를 읽어 ``ikRPsolver``인지 확인한다.
+
+        Args:
+            run_print (bool): True이면 오류가 있을 때 Maya 콘솔에 출력한다.
+
+        Returns:
+            str: 발견한 오류 메시지. 검사를 통과하면 빈 문자열 ``''``.
+        """
         method_name = "check_ikhandle"
         pv_data = self.work_plan.get("pv_point") or {}
         ik_datas = self.work_plan.get("ik_handles") or {}
@@ -1573,7 +2404,7 @@ class ikManager():
                     errors.append(message)
                     continue
                 node_paths = cmds.ls(item, long=True, objectsOnly=True) or []
-                if "." in item or len(node_paths) != 1 or cmds.nodeType(node_paths[0]) != node_type:
+                if "." in item or not len(node_paths) == 1 or not cmds.nodeType(node_paths[0]) == node_type:
                     errors.append(u"> ikManager.{} : {}는 하나의 {} 노드를 가리켜야 합니다.".format(method_name, label, node_type))
 
         pv = pv_data.get("name")
@@ -1595,12 +2426,12 @@ class ikManager():
             else:
                 # 대상이 정확히 하나의 IK Handle일 때 solver를 조회한다.
                 pv_paths = cmds.ls(pv_constraint, long=True, objectsOnly=True) or []
-                if "." in pv_constraint or len(pv_paths) != 1 or cmds.nodeType(pv_paths[0]) != "ikHandle":
+                if "." in pv_constraint or not len(pv_paths) == 1 or not cmds.nodeType(pv_paths[0]) == "ikHandle":
                     errors.append(
                         u"> ikManager.{} : {}는 하나의 ikHandle을 가리켜야 합니다."
                         .format(method_name, pv_constraint)
                     )
-                elif cmds.ikHandle(pv_paths[0], query=True, solver=True) != "ikRPsolver":
+                elif not cmds.ikHandle(pv_paths[0], query=True, solver=True) == "ikRPsolver":
                     errors.append(
                         u"> ikManager.{} : PV 대상 {}는 ikRPsolver를 사용해야 합니다."
                         .format(method_name, pv_constraint)
@@ -1611,35 +2442,182 @@ class ikManager():
             print(string)
         return string
 
-    
+    #------------------------------------------------------------------------build
+    def build_core_node(self):
+        method_name = "build_core_node"
+        errors = [
+            self.check_core_node(run_print=False),
+            self.check_scaling(run_print=False)
+            ]
+
+        string = u"\n".join(error for error in errors if error)
+        core_node_data = self.work_plan.get("core_node")
 
 
+        if string:
+            raise ValueError(string)
+        
+        total_length = self.work_plan["distance"].get("joint_total_length")
+        if core_node_data.get("scaling_node") and total_length is None:
+            raise ValueError(u"> ikManager : {} total_length 값이 None 입니다." .format(method_name))
+        distance_node = self.work_plan["distance"]["stretch_distance"].get("name")
+        if core_node_data.get("ratio_node") and distance_node is None:
+            raise ValueError(u"> ikManager : {} stretch_distance 이 None 입니다.".format(method_name))
+        
+        scaling_node = None
+        ratio_node = None
+        condition_node = None
+        stretch_blend_node = None
+        volume_blend_node =None
+        volume_divide_node = None
+        volume_power_node = None
+        volume_offset_node = None
+        pv_stretch_data = None
+        #----------------------------------------------------------scaling
+        scale_default = self.work_plan.get("scale_default")
+        
+        if core_node_data.get("scaling_node") and scale_default and total_length:
+            scaling_node , _ = self._create_node(
+                names= core_node_data.get("scaling_node"),
+                node_type= "multiplyDivide",
+                set_value_dict= { 
+                    "input1X" : {"value" : total_length}
+                },
+                cnt_source_list= [
+                    (scale_default , "input2X")
+                ]
+                method_name=method_name
+            )
 
+        #----------------------------------------------------------ratio
+        if core_node_data.get("ratio_node") and distance_node:
+            cnt_ratio_data = []
+            if scaling_node:
+                cnt_ratio_data.append(scaling_node + ".outputX", "input2X")
+            cnt_ratio_data.append(distance_node + ".distance", "input1X")
+            ratio_node, _  = self._create_node(
+                names = core_node_data.get("ratio_node"),
+                node_type="multiplyDivide",
+                set_value_dict= {
+                    "operation" : {"value" : 2}
+                },
+                cnt_source_list= cnt_ratio_data,
+                method_name=method_name
+            )
+        #----------------------------------------------------------condition
+        isCondition = core_node_data["condition_node"]
+        if isCondition.get("name") and isCondition.get("operation"):
+            cnt_condition_data = []
+            if ratio_node:
+                cnt_condition_data.append( (ratio_node + ".outputX" , "colorIfTrueR") )
+            if scaling_node:
+                cnt_condition_data.append( (scaling_node + ".outputX" ,  "secondTerm") )
+            if distance_node:
+                cnt_condition_data.append( (distance_node + ".distance" , "firstTerm" ) )
 
+            condition_node , _ = self._create_node(
+                names= isCondition.get("name"),
+                node_type= "condition",
+                set_value_dict= { 
+                    "operation" : { "value" : isCondition.get("operation")},
+                    "colorIfTrueR" : { "value" : 1},
+                    "colorIfFalseR" : { "value" : 1}
+                    },
+                cnt_source_list= cnt_condition_data,
+                method_name=method_name
+                )
 
+        if core_node_data.get("stretch_blend_node"):
+            cnt_stretch_blend_data = []
+            if ratio_node:
+                if condition_node:
+                    cnt_stretch_blend_data.append( (condition_node + ".outColorR" , "color1R" )  )
+                else:
+                    cnt_stretch_blend_data.append( (ratio_node + ".outputX", "color1R" )  )
 
+            stretch_blend_node , _ = self._create_node(
+                names= core_node_data.get("stretch_blend_node"),
+                node_type= "blendColors",
+                set_value_dict = {
+                    "color1R" : {"value" : 1},
+                    "blender" : {"value" : 0}
+                },
+                cnt_source_list = cnt_stretch_blend_data,
+                method_name=method_name
+                )
 
+        if core_node_data.get("volume_blend_node"):
+            if ratio_node or stretch_blend_node or condition_node:
+                source_input = None
+                if ratio_node:
+                    source_input = ratio_node + ".outputX"
+                if stretch_blend_node:
+                    source_input = stretch_blend_node + ".outputR"
+                if condition_node:
+                    source_input = condition_node + ".outColorR"
 
+                if core_node_data.get("volume_divide_node"):
+                    volume_divide_node , _ = self._create_node(
+                        names = core_node_data.get("volume_divide_node"),
+                        node_type="multiplyDivide",
+                        set_value_dict = {
+                            "input1X" : {"value" : 1},
+                            "input2X" : {"value" : 1},
+                            "operation" : {"value" : 2},
+
+                        },
+                        cnt_source_list = [ (source_input , "input1X") ],
+                        method_name=method_name
+                    )
+
+                if core_node_data.get("volume_power_node"):
+                    cnt_volume_power_data = []
+                    if volume_divide_node:
+                        cnt_volume_power_data.append( (volume_divide_node + ".outputX" , "input1X") )
+                    volume_power_node , _ = self._create_node(
+                        names = core_node_data.get("volume_power_node"),
+                        node_type="multiplyDivide"
+                        set_value_dict = {
+                            "operation" : {"value" : 3},
+                            "input2X" : {"value" : 0.5}
+                        },
+                        cnt_source_list= cnt_volume_power_data,
+                        method_name=method_name
+                    )
+                if core_node_data.get("volume_blend_node"):
+                    cnt_blend_node_data = []
+                    if volume_power_node:
+                        cnt_blend_node_data.append( (volume_power_node + ".outputX" , "color1R") )
+
+                    volume_blend_node , _ = self._create_node(
+                        names = core_node_data.get("volume_blend_node"),
+                        
+                    )
+                
 
 
 
             
+            
+            
+
+
+            
+
+            
+
+            
+
 
 
 
         
 
 
-        
 
-            
-
-            
 
 
         
-
-
 
 
 
@@ -1647,8 +2625,142 @@ class ikManager():
 
 
     #------------------------------------------------------------------------helper
+    def _create_node(self , names , node_type , method_name  , set_value_dict = None , cnt_source_list = None , cut_destination_dict = None):
+        """Utility 노드를 생성하고 값 설정 및 입출력 연결을 일괄 처리한다.
 
+        Args:
+            names (str): 생성할 Maya 노드 이름.
+            node_type (str): ``cmds.createNode``에 전달할 노드 타입.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            set_value_dict (dict, optional): ``속성: {'value': 값, 'type': 타입}``
+                형식의 set_attr 계획. compound 값은 sequence로 전달한다.
+            cnt_source_dict (list, optional): ``외부 Source Plug: 새 노드 입력 속성``
+                형식의 연결 계획.
+            cut_destination_dict (list, optional): ``새 노드 출력 속성: 외부
+                Destination Plug`` 형식의 연결 계획.
+
+        Returns:
+            tuple: 생성된 노드 이름과 작업 결과 dictionary. 노드 생성 자체가
+            실패하면 None을 반환한다.
+
+        set_attr/connectAttr 실패는 결과의 ``error`` 목록에 기록하고 가능한 나머지
+        작업을 계속한다. 연결에는 force 옵션을 사용하므로 기존 연결을 바꿀 수 있다.
+        """
+        node = None
+        print_result = {
+            "name" : None,
+            "node_type" : None,
+            "set_attr" : {},
+            "sources" : {},
+            "destinations" : {},
+            "error" : []
+        }
+
+        self._exist_object_raise(names , method_name  , False , True)
+        self._exist_object_raise(node_type , method_name , False , True)
+
+        if set_value_dict and not isinstance( set_value_dict , dict ):
+            raise ValueError(u"> ikManager.{} : set_value_dict {}는 dict 자료형이어야합니다. " )
+        if cnt_source_list and not isinstance( cnt_source_list , list ):
+            raise ValueError(u"> ikManager.{} : cnt_source_list {}는 dict 자료형이어야합니다. " )
+        if cut_destination_dict and not isinstance( cut_destination_dict, list ):
+            raise ValueError(u"> ikManager.{} : cut_destination_dict {}는 dict 자료형이어야합니다. " )
+        try:
+            node = cmds.createNode( node_type , n =  names ) 
+            print_result["name"] = node
+            print_result["node_type"] = node_type
+
+        except:
+            node = None
+
+        if node is None:
+            return None
+
+        compound_types = (
+                "double2", "double3",
+                "float2", "float3",
+                "long2", "long3",
+                "short2", "short3"
+            )
+
+        if set_value_dict:
+            set_dict = {}
+            for input_attr, attr_data in set_value_dict.items():
+                try:
+                    flags = {}
+                    if not isinstance(attr_data, dict):
+                        raise ValueError(
+                            u"{} : dict 자료형이어야 합니다.".format(input_attr)
+                        )
+                    if "value" not in attr_data:
+                        raise ValueError(
+                            u"{} : set_value가 정의되지 않았습니다.".format(input_attr)
+                        )
+
+                    set_value = attr_data.get("value")
+                    set_type = attr_data.get("type")
+
+                    if set_type:
+                        flags = {"type" : set_type}
+                    key_data = "{}.{}".format(node, input_attr)
+
+                    if set_type in compound_types:
+                        cmds.setAttr(key_data, *set_value, **flags)
+                    else:
+                        cmds.setAttr(key_data, set_value, **flags)
+
+
+                    set_dict[key_data] = set_value
+
+
+                except Exception as e:
+                    print ("> ikManager.{} : 오류 내용 {}" .format(method_name , e))
+                    print_result["error"].append("> ikManager.{} : 오류 내용 {}\n".format(method_name, e) )
+            print_result["set_attr"] = set_dict
+            
+
+        if cnt_source_list:
+            source_data = {}
+            for source_obj_attr , node_attr in cnt_source_list:
+                try:
+                    value_data = "{}.{}" .format(node, node_attr)
+                    cmds.connectAttr(source_obj_attr , value_data ,f =1)
+                    source_data[source_obj_attr ] = value_data
+                except Exception as e:
+                    print ("> ikManager.{} : 오류 내용 {}" .format(method_name , e))
+                    print_result["error"].append("> ikManager.{} : 오류 내용 {}\n".format(method_name, e))
+            print_result["sources"] = source_data
+
+        if cut_destination_dict:
+            destination_data = {}
+            for output_attr , destination in cut_destination_dict:
+                try:
+                    key_out_data = "{}.{}".format(node , output_attr)
+                    cmds.connectAttr(key_out_data , destination ,f =1)
+                    destination_data[key_out_data] = destination
+                except Exception as e:
+                    print ("> ikManager.{} : 오류 내용 {}" .format(method_name , e))
+                    print_result["error"].append("> ikManager.{} : 오류 내용 {}\n".format(method_name, e))
+            print_result["destinations"] = destination_data
+
+        return node , print_result
     def _check_joint_descendant(self, method_name , start_joint, end_joint):
+        """끝 joint가 시작 joint의 하위 계층에 있는지 확인한다.
+
+        직접 자식과 그 아래 여러 단계의 자식을 함께 검색한다. Maya의 전체
+        경로로 비교하므로 다른 부모 아래에 같은 이름이 있는 경우를 구분한다.
+
+        Args:
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            start_joint (str): 하위 joint를 검색할 시작 joint 이름.
+            end_joint (str): 하위에 있는지 확인할 끝 joint 이름.
+
+        Returns:
+            bool: 끝 joint가 시작 joint의 하위에 있으면 True.
+
+        Raises:
+            ValueError: 시작 또는 끝 joint를 씬에서 하나로 식별할 수 없는 경우.
+        """
         
         start_paths = cmds.ls(start_joint, long=True, type="joint") or []
         end_paths = cmds.ls(end_joint, long=True, type="joint") or []
@@ -1661,6 +2773,23 @@ class ikManager():
         return end_paths[0] in child_joints
 
     def _get_joint_chains(self ,method_name , start_joint, end_joint):
+        """시작 joint부터 끝 joint까지 이어진 경로를 순서대로 반환한다.
+
+        끝 joint에서 출발해 바로 위의 부모 joint를 하나씩 따라간다. 시작점에
+        도착하면 모은 목록을 뒤집어 시작→끝 순서로 반환한다. 다른 가지의 joint는
+        목록에 들어가지 않으며, 경로에 일반 transform이 끼면 연결이 끊긴 것으로 본다.
+
+        Args:
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            start_joint (str): 체인의 첫 joint.
+            end_joint (str): 체인의 마지막 joint.
+
+        Returns:
+            list[str]: 양 끝을 포함한 joint의 전체 Maya 계층 경로 목록.
+
+        Raises:
+            ValueError: joint 이름이 모호하거나, 양 끝이 같거나, 경로가 이어지지 않는 경우.
+        """
         start_paths = cmds.ls(start_joint, long=True, type="joint") or []
         end_paths = cmds.ls(end_joint, long=True, type="joint") or []
 
@@ -1692,6 +2821,24 @@ class ikManager():
     
             
     def _set_distance_plan(self, distance_key, names, start_locater, end_locater):
+        """두 locator를 찾아 거리 노드를 만들고 지정한 계획에 저장한다.
+
+        locator의 shape에서 월드 위치를 읽는 플러그를 찾아 거리 노드에
+        연결한다. 플러그는 ``노드.속성`` 형태의 Maya 연결 지점이다.
+        계획에는 거리 노드의 shape와 transform, 두 입력 locator의 정보를 저장한다.
+
+        Args:
+            distance_key (str): ``work_plan['distance']``에서 채울 항목의 키.
+            names (str): 생성할 거리 노드에 요청할 이름.
+            start_locater (str): 시작 locator의 transform 또는 shape 이름.
+            end_locater (str): 끝 locator의 transform 또는 shape 이름.
+
+        Returns:
+            None: 결과는 ``work_plan``에 저장된다.
+
+        Raises:
+            ValueError: 두 입력 중 하나를 유효한 locator로 찾을 수 없는 경우.
+        """
         method_name = "set_{}".format(distance_key)
         self._exist_object_raise(names, method_name, False, True)
 
@@ -1727,17 +2874,24 @@ class ikManager():
 
 
     def _set_custom_attr(self , item , attr_name, method_name  , min =0 , max = 10 ):
-        """사용자 double 속성을 생성 또는 편집하고 작업 계획에 기록한다.
+        """Maya 노드에 숫자 속성을 만들거나 기존 속성의 제한을 변경한다.
+
+        새 속성은 키프레임을 줄 수 있는 ``double``로 생성한다. 기존 속성은
+        최소·최대 제한만 변경한다. 이 메서드는 씬을 편집하고, 계획 저장은
+        이 메서드를 부른 ``add_*()`` 쪽에서 한다.
 
         Args:
-            item (str): 속성을 소유할 Maya 노드.
-            attr_name (str): 속성 이름.
-            method_name (str): 검증 오류에 표시할 호출 메서드 이름.
-            min (float or None): 최소 제한. None이면 제한을 제거한다.
-            max (float or None): 최대 제한. None이면 제한을 제거한다.
-            dict_paths (str): ``work_plan``에서 값을 저장할 상위 키.
+            item (str): 속성을 소유할 기존 Maya 노드 이름.
+            attr_name (str): 추가하거나 수정할 속성의 이름.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            min (int 또는 float 또는 None): 최소 제한. ``None``이면 제한을 제거한다.
+            max (int 또는 float 또는 None): 최대 제한. ``None``이면 제한을 제거한다.
 
-        기존 속성은 범위만 편집하며, 새 속성은 keyable double로 생성한다.
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 대상이나 제한값이 잘못되었거나 최소값이 최대값보다 큰 경우.
         """
             
         self._exist_object_raise(item , method_name)
@@ -1781,9 +2935,37 @@ class ikManager():
 
 
     def _copy_data(self, data):
+        """딕셔너리나 목록을 내부 항목까지 복사한다.
+
+        예를 들어 기본 joint 계획 안의 축 목록까지 복사하면, 새 joint의
+        보조 축을 수정해도 원본 기본값이나 다른 joint 설정에 영향을 주지 않는다.
+
+        Args:
+            data (object): 복사할 값. 일반적으로 작업계획의 기본 딕셔너리.
+
+        Returns:
+            object: 원본과 별도로 수정할 수 있는 깊은 복사본.
+        """
         return copy.deepcopy(data)
 
     def _get_distance_between_objects(self , start_object , end_object , method_name , round_value =4):
+        """두 Maya 오브젝트의 월드 위치 사이 직선 거리를 계산한다.
+
+        월드 위치는 부모 그룹을 포함해 씬 전체를 기준으로 한 좌표다.
+        두 좌표의 차이 벡터를 만들고 그 길이를 구한 뒤 반올림한다.
+
+        Args:
+            start_object (str): 첫 번째 Maya 오브젝트 이름.
+            end_object (str): 두 번째 Maya 오브젝트 이름.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            round_value (int): 소수점 아래 몇 자리까지 반올림할지 지정한다. 기본값은 4.
+
+        Returns:
+            float: 현재 위치를 기준으로 잰 직선 거리.
+
+        Raises:
+            ValueError: 입력 이름이 문자열이 아니거나 씬에 존재하지 않는 경우.
+        """
 
         self._exist_object_raise(start_object  , method_name , True , True)
         self._exist_object_raise(end_object , method_name , True , True)
@@ -1801,35 +2983,61 @@ class ikManager():
 
         
     def _float_raise(self , value , method_name):
+        """값이 길이나 범위에 사용할 수 있는 숫자인지 검사한다.
+
+        정수와 실수를 허용한다. Python에서 True와 False는 숫자처럼 계산할 수
+        있지만 이 검사는 두 값을 제외한다. ``0``은 유효한 숫자다.
+
+        Args:
+            value (object): 검사할 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 값이 int 또는 float가 아니거나 bool인 경우.
+        """
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(u"> ikManager.{} : value 는 int , float 만 입력됩니다.".format(method_name))
 
 
 
     def _bool_raise(self , names , method_name):
-        """입력값이 정확한 bool 타입인지 검사한다.
+        """값이 True 또는 False인지 확인한다.
+
+        ``1``, ``0``, ``'True'``는 각각 숫자나 문자열이므로 이 검사를 통과하지 않는다.
 
         Args:
             names (object): 검사할 값.
             method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
 
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
         Raises:
-            ValueError: 입력값이 bool 타입이 아닌 경우.
+            ValueError: 값이 bool 타입이 아닌 경우.
         """
 
         if not isinstance(names , bool):
             raise ValueError(u"> ikManager.{} : {} 입력은 True , False 만 가능합니다." .format(method_name , names))
 
     def _joint_raise(self , joint , method_name , check_registered=True):
-        """Joint 존재 여부, 노드 타입과 등록 상태를 검증한다.
+        """Maya joint의 존재 여부, 노드 타입, 작업계획 등록 여부를 확인한다.
+
+        등록하기 전에 joint가 맞는지만 검사하려면 ``check_registered=False``를
+        넘긴다. 이미 등록된 joint를 수정하는 메서드는 기본값을 사용한다.
 
         Args:
-            joint (str): 검사할 Maya 노드 이름.
+            joint (str): 검사할 Maya joint 이름.
             method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_registered (bool): True이면 ``work_joints`` 등록 여부도 확인한다.
+            check_registered (bool): True이면 ``work_plan['joints']``도 확인한다.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
 
         Raises:
-            ValueError: 노드가 없거나 Joint가 아니거나 등록되지 않은 경우.
+            ValueError: joint를 찾을 수 없거나, 타입 또는 등록 상태가 잘못된 경우.
         """
         if not cmds.objExists(joint ):
             raise ValueError(u"> ikManager.{} : {} 는 존재하지않습니다." .format(method_name,joint))
@@ -1839,23 +3047,31 @@ class ikManager():
             raise ValueError(u"> ikManager.{} : {} 는 work_joints 변수에 등록되지않았습니다. define_joint메서드를 통해 먼저 정의하십시오.".format(method_name , joint))
 
     def _check_item(self, item , method_name , var_string , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
-        """입력값을 검사하고 첫 번째 오류 메시지를 반환한다.
+        """입력값을 검사하고 발견한 첫 오류를 문자열로 돌려준다.
+
+        None, 문자열 타입, Maya 객체 존재 여부 순서로 검사한다. 첫 오류에서
+        메시지를 만들고, 다음 검사를 건너뛴다. 여러 항목의 오류를 모으려면
+        ``run_print=False, run_raise=False``로 호출하면 된다.
 
         Args:
             item (object): 검사할 Maya 노드 이름, 플러그 또는 일반 값.
             method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            var_string (str): 검사할 항목의 이름. 예를 들어 ``'pv_point.name'``.
             check_None (bool): True이면 ``None``을 오류로 처리한다.
-            check_exist (bool): True이면 Maya 객체 또는 플러그가 존재하는지 확인한다.
-                이 검사를 켜면 입력값이 문자열인지도 확인한다.
-            check_str (bool): True이면 입력값이 문자열인지 확인한다.
-            run_print (bool): True이면 오류 메시지를 출력한다. 예외가 우선한다.
-            run_raise (bool): True이면 검사 실패 시 ``ValueError``를 발생시킨다.
+            check_exist (bool): True이면 Maya의 ``objExists()``로 존재 여부를 확인한다.
+                존재 검사를 켜면 입력값이 문자열인지도 먼저 확인한다.
+            check_str (bool): True이면 입력값이 문자열인지 검사한다.
+            run_print (bool): True이면 오류 메시지를 출력한다. 예외 옵션이 우선한다.
+            run_raise (bool): True이면 오류가 생길 때 ValueError를 발생시킨다.
 
         Returns:
-            str: 검사에 통과하면 빈 문자열, 예외를 발생시키지 않은 실패는 첫 오류 메시지.
+            str: 검사에 실패하면 첫 오류 메시지. 모두 통과하면 빈 문자열 ``''``.
 
         Raises:
-            ValueError: 검사에 실패하고 ``run_raise``가 True인 경우.
+            ValueError: 검사에 실패했고 ``run_raise``가 True인 경우.
+
+        Example:
+            >>> message = manager._check_item(None, 'check_ctrl', 'ctrl', run_print=False)
         """
         print_string = ""
         
@@ -1882,16 +3098,22 @@ class ikManager():
 
 
     def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
-        """입력값의 문자열 여부와 Maya 객체 존재 여부를 선택적으로 검증한다.
+        """문자열인지 또는 Maya 씬에 존재하는지 검사하고 실패 시 예외를 낸다.
+
+        미래에 만들 노드 이름을 받는 메서드는 ``check_exist=False``로 호출한다.
+        기존 컨트롤이나 플러그를 받아야 할 때에는 존재 검사도 사용한다.
 
         Args:
-            item (object): 검사할 노드 이름, Plug 또는 일반 문자열.
+            item (object): 검사할 이름. 플러그 예시는 ``'arm_CTRL.scaleX'``.
             method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_exist (bool): True이면 ``cmds.objExists`` 검사를 수행한다.
-            check_str (bool): True이면 문자열 자료형인지 확인한다.
+            check_exist (bool): True이면 Maya 씬에서 해당 이름을 찾는다.
+            check_str (bool): True이면 입력값이 문자열인지 확인한다.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
 
         Raises:
-            ValueError: 활성화된 검사 조건을 만족하지 못한 경우.
+            ValueError: 켜져 있는 검사 조건을 만족하지 못한 경우.
         """
 
         if check_str:
@@ -1904,18 +3126,21 @@ class ikManager():
 
 
     def is_dag(self , node_name):
-        '''
-        주어진 노드가 DAG(Directed Acyclic Graph) 노드인지, 즉 씬 뷰에 존재하는 오브젝트인지 판별합니다.
+        """Maya 노드가 부모·자식 계층에 속할 수 있는 타입인지 확인한다.
+
+        DAG는 Maya에서 transform, joint, shape처럼 계층을 이루는 노드를 뜻한다.
+        화면에서 숨겨진 노드도 계층에 속할 수 있다. 이름이 존재하지 않으면
+        경고를 출력한다.
 
         Args:
-            node_name (str): 판별할 마야 노드의 이름.
+            node_name (str): 검사할 Maya 노드 이름.
 
         Returns:
-            bool: DAG 노드이면 True, 아니면 False.
+            bool: 노드 타입에 ``dagNode``가 포함되어 있으면 True.
 
         Example:
-            >>> result = is_dag("pCube1")
-        '''
+            >>> is_joint_in_hierarchy = manager.is_dag('elbow_JNT')
+        """
         if not cmds.objExists(node_name):
             print("Warning: '{}' 오브젝트가 존재하지 않습니다.".format(node_name))
             return False
@@ -1926,17 +3151,22 @@ class ikManager():
 
 
     def _create_distance(self, names ,  start_object_n_attr , end_object_n_attr):
-        """두 position Plug 사이의 거리를 측정하는 노드를 생성한다.
+        """두 위치 플러그가 보내는 값으로 실시간 거리 노드를 만든다.
+
+        두 플러그가 씬에 존재하는지 먼저 확인한다. 거리 노드의 Maya 타입은
+        ``distanceDimShape``이며, 두 플러그를 각각 ``startPoint``와 ``endPoint``에
+        연결한다. 호출부는 반환된 두 이름을 작업계획에 저장할 수 있다.
 
         Args:
-            names (str): 생성할 distanceBetween 노드 이름.
-            start_object_n_attr (str): point1에 연결할 시작 Plug.
-            end_object_n_attr (str): point2에 연결할 종료 Plug.
+            names (str): 생성할 거리 노드에 요청할 이름.
+            start_object_n_attr (str): 시작 위치 플러그. 예: ``'start_LOCShape.worldPosition[0]'``.
+            end_object_n_attr (str): 끝 위치 플러그.
 
         Returns:
-            str: 생성된 distanceBetween 노드 이름.
+            tuple[str, str]: 거리 노드의 ``(transform 이름, shape 이름)``.
 
-        두 Plug는 생성 전에 존재 여부를 검사하며 연결에는 force 옵션을 사용한다.
+        Raises:
+            ValueError: 이름이 문자열이 아니거나 위치 플러그가 씬에 존재하지 않는 경우.
         """
         self._exist_object_raise(names , "_create_distance" , False , True)
         for x in [start_object_n_attr , end_object_n_attr ]:
