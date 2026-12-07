@@ -2485,7 +2485,7 @@ class ikManager():
                 },
                 cnt_source_list= [
                     (scale_default , "input2X")
-                ]
+                ],
                 method_name=method_name
             )
 
@@ -2526,7 +2526,7 @@ class ikManager():
                 cnt_source_list= cnt_condition_data,
                 method_name=method_name
                 )
-
+        #-----------------------------------------------------------stretch blendColor
         if core_node_data.get("stretch_blend_node"):
             cnt_stretch_blend_data = []
             if ratio_node:
@@ -2540,12 +2540,13 @@ class ikManager():
                 node_type= "blendColors",
                 set_value_dict = {
                     "color1R" : {"value" : 1},
+                    "color2R" : {"value" : 1},
                     "blender" : {"value" : 0}
                 },
                 cnt_source_list = cnt_stretch_blend_data,
                 method_name=method_name
                 )
-
+        #-----------------------------------------------------------volume blendColor
         if core_node_data.get("volume_blend_node"):
             if ratio_node or stretch_blend_node or condition_node:
                 source_input = None
@@ -2555,7 +2556,7 @@ class ikManager():
                     source_input = stretch_blend_node + ".outputR"
                 if condition_node:
                     source_input = condition_node + ".outColorR"
-
+                #-----------------------------------------------------------volume divide
                 if core_node_data.get("volume_divide_node"):
                     volume_divide_node , _ = self._create_node(
                         names = core_node_data.get("volume_divide_node"),
@@ -2569,14 +2570,14 @@ class ikManager():
                         cnt_source_list = [ (source_input , "input1X") ],
                         method_name=method_name
                     )
-
+                #-----------------------------------------------------------volume power
                 if core_node_data.get("volume_power_node"):
                     cnt_volume_power_data = []
                     if volume_divide_node:
                         cnt_volume_power_data.append( (volume_divide_node + ".outputX" , "input1X") )
                     volume_power_node , _ = self._create_node(
                         names = core_node_data.get("volume_power_node"),
-                        node_type="multiplyDivide"
+                        node_type="multiplyDivide",
                         set_value_dict = {
                             "operation" : {"value" : 3},
                             "input2X" : {"value" : 0.5}
@@ -2584,6 +2585,7 @@ class ikManager():
                         cnt_source_list= cnt_volume_power_data,
                         method_name=method_name
                     )
+                #-----------------------------------------------------------volume blend
                 if core_node_data.get("volume_blend_node"):
                     cnt_blend_node_data = []
                     if volume_power_node:
@@ -2591,8 +2593,172 @@ class ikManager():
 
                     volume_blend_node , _ = self._create_node(
                         names = core_node_data.get("volume_blend_node"),
-                        
+                        node_type = "blendColors",
+                        set_value_dict = {
+                            "color1R" : {"value" : 1},
+                            "color2R" : {"value" : 1},
+                            "blender" : {"value" : 0}
+                        },
+                        cnt_source_list = cnt_blend_node_data,
+                        method_name=method_name
                     )
+                #-----------------------------------------------------------volume offset
+                if core_node_data.get("volume_offset_node"):
+                    cnt_volume_offset_data = []
+                    if volume_blend_node:
+                        cnt_volume_offset_data.append( (volume_blend_node + ".outColorR", "input1" ) )
+                    volume_offset_node = self._create_node(
+                        names = core_node_data.get("volume_offset_node"),
+                        node_type= "addDoubleLinear",
+                        method_name=method_name
+                    )
+        #-----------------------------------------------------------pv stretch
+        is_pv_stretch_data = core_node_data.get("pv_stretch_data")
+        if is_pv_stretch_data:
+            #-----------------------------------------------------------pv stretch dict - distance_key : pv_data
+            for distance_key , data in is_pv_stretch_data.items():
+                if not distance_key in ("start_pv_distance", "end_pv_distance") or cmds.objExists(distance_key):
+                    continue
+                pv_ratio_node = data.get("pv_ratio_node")
+                pv_blend = data.get("pv_blend")
+                destination_joint = data.get("destination_joint")
+                #-----------------------------------------------------------pv stretch ratio
+                if pv_ratio_node:
+                    cnt_pv_ratio_data = []
+                    set_value_dict = {"operation" : {"value" : 2} }
+                    if distance_key:
+                        cnt_pv_ratio_data.append ( (distance_key, "input1")  )
+                        getlength = cmds.getAttr(distance_key + ".distance")
+                        set_value_dict["input2"] = {"value" : getlength}
+
+                    pv_ratio_node , _ = self._create_node(
+                        names = pv_ratio_node,
+                        node_type = "multiplyDivide",
+                        set_value_dict = set_value_dict,
+                        cnt_source_list = cnt_pv_ratio_data,
+                        method_name=method_name
+                    )
+                #-----------------------------------------------------------pv stretch blend 
+                if pv_blend:
+                    cnt_pv_blend_data = []
+                    if pv_ratio_node:
+                        cnt_pv_blend_data.append( (pv_ratio_node + ".outputX" , "color1R") )
+                    if ratio_node or stretch_blend_node or condition_node:
+                        source_input = None
+                        if ratio_node:
+                            source_input = ratio_node + ".outputX"
+                        if stretch_blend_node:
+                            source_input = stretch_blend_node + ".outputR"
+                        if condition_node:
+                            source_input = condition_node + ".outColorR"
+                        cnt_pv_blend_data.append( (source_input , "color2R") )
+                    
+                    pv_blend , _ = self._create_node(
+                        names = pv_blend,
+                        node_type = "blendColors",
+                        set_value_dict = {
+                            "color1R" : {"value" : 1},
+                            "color2R" : {"value" : 1},
+                            "blender" : {"value" : 0}
+                        },
+                        cnt_source_list = cnt_pv_blend_data,
+                        method_name=method_name
+                    )
+
+
+
+    def build_cnt_attr(self):
+        method_name = "build_cnt_attr"
+        errors = [
+            self.check_ctrl(run_print=False)
+        ]
+        string = u"\n".join(error for error in errors if error)
+        if string:
+            raise ValueError(string)
+
+        stretch_switch_attr_data = self.work_plan.get("stretch_switch_attr")
+        volume_switch_attr_data = self.work_plan.get("volume_switch_attr")
+        slider_attr_data = self.work_plan.get("slider_attr_plan")
+        pv_stretch_attr_data = self.work_plan.get("pv_stretch_attr")
+
+        if stretch_switch_attr_data:
+            cnt_destination_stretch_switch_data = []
+            cnt_source_stretch_switch_data = [
+                (stretch_switch_attr_data.get("object") + "." + stretch_switch_attr_data.get("attr_name") , "valueX")
+
+            ]
+            set_stretch_switch_data = {
+                "minX" : {"value" : 0},
+                "maxX" : {"value" : 1}
+            }
+            if self.work_plan["core_node"].get("stretch_blend_node"):
+                cnt_destination_stretch_switch_data.append( 
+                    ( "outputX"  , self.work_plan["core_node"].get("stretch_blend_node") + ".blender"  )
+
+                 )
+                
+            if stretch_switch_attr_data.get("min"):
+                set_stretch_switch_data["oldMinX"] = {"value" : stretch_switch_attr_data.get("min")}
+            if stretch_switch_attr_data.get("max"):
+                set_stretch_switch_data["oldMaxX"] = {"value" : stretch_switch_attr_data.get("max")}
+
+            self._create_node(
+                names = stretch_switch_attr_data.get("name"),
+                node_type = "setRange",
+                set_value_dict = set_stretch_switch_data,
+                cnt_source_list = cnt_source_stretch_switch_data,
+                cnt_destination_list = cnt_destination_stretch_switch_data,
+                method_name=method_name
+            )
+
+        if volume_switch_attr_data:
+            cnt_destination_volume_switch_data = []
+            cnt_source_volume_switch_data = [
+                (volume_switch_attr_data.get("object") + "." + volume_switch_attr_data.get("attr_name") , "valueX")
+            ]
+            set_volume_switch_data = {
+                "minX" : {"value" : 0},
+                "maxX" : {"value" : 1}
+            }
+            if self.work_plan["core_node"].get("volume_blend_node"):
+                cnt_destination_volume_switch_data.append(
+                    ( "outputX" , self.work_plan["core_node"].get("volume_blend_node") + ".blender" )
+                )
+            if volume_switch_attr_data.get("min"):
+                set_volume_switch_data["oldMinX"] = {"value" : volume_switch_attr_data.get("min")}
+            if volume_switch_attr_data.get("max"):
+                set_volume_switch_data["oldMaxX"] = {"value" : volume_switch_attr_data.get("max")}
+
+            self._create_node(
+                names = volume_switch_attr_data.get("name"),
+                node_type = "setRange",
+                set_value_dict = set_volume_switch_data,
+                cnt_source_list = cnt_source_volume_switch_data,
+                cnt_destination_list = cnt_destination_volume_switch_data,
+                method_name=method_name
+            )
+
+        if pv_stretch_attr_data:
+            cnt_destination_pv_stretch_data = []
+            cnt_source_pv_stretch_data = [
+                (pv_stretch_attr_data.get("object") + "." + pv_stretch_attr_data.get("attr_name") , "valueX")
+            ]
+            set_pv_stretch_data = {
+                "minX" : {"value" : 0},
+                "maxX" : {"value" : 1}
+            }
+            if self.work_plan["core_node"].get("pv_stretch_data"):
+                
+
+
+
+                
+
+                
+                
+                
+
+
                 
 
 

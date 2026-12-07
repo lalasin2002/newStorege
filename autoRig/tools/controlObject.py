@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from __future__ import unicode_literals
+import maya.api.OpenMaya as om
 import maya.cmds as cmds
 import maya.mel as mel
 import os,sys
