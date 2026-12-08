@@ -711,6 +711,7 @@ class ikManager():
             "pv_ratio_node" :None,
             "pv_blend" : None ,
             "destination_joint" : None,
+            "pv_scaleDefault" : None
         }
 
 
@@ -947,7 +948,7 @@ class ikManager():
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["stretch_blend_node"] = node_name
 
-    def define_pv_stretch_data(self, distance_key, pv_ratio_node, pv_blend, destination_joint):
+    def define_pv_stretch_data(self, distance_key, pv_ratio_node, pv_blend,pv_scaleDefault ,  destination_joint):
         """PV 신장에 사용할 거리 구간, 예정 노드 이름, 대상 joint를 등록한다.
 
         PV는 팔꿈치나 무릎이 굽는 방향을 잡는 pole vector를 뜻한다. 앞·뒤 구간은
@@ -958,6 +959,7 @@ class ikManager():
             distance_key (str): ``'start_pv_distance'`` 또는 ``'end_pv_distance'``.
             pv_ratio_node (str): 이 구간의 길이 비율을 계산할 예정 노드 이름.
             pv_blend (str): 계산된 길이와 기존 길이를 섞는 데 사용할 예정 노드 이름.
+            pv_scaleDefault (str): 기본 스케일을 설정할 예정 노드 이름.
             destination_joint (str): 결과를 적용할 joint. ``define_joint()``로 먼저 등록한다.
 
         Returns:
@@ -968,7 +970,7 @@ class ikManager():
 
         Example:
             >>> manager.define_pv_stretch_data(
-            ...     'start_pv_distance', 'startPv_ratio', 'startPv_blend', 'elbow_JNT'
+            ...     'start_pv_distance', 'startPv_ratio', 'startPv_blend', 'startPv_scaleDefault', 'elbow_JNT'
             ... )
         """
         method_name = "define_pv_stretch_data"
@@ -980,7 +982,7 @@ class ikManager():
             )
 
         # ratio와 blend는 빌드에서 생성할 노드 이름이다.
-        for field, node_name in (("pv_ratio_node", pv_ratio_node), ("pv_blend", pv_blend)):
+        for field, node_name in (("pv_ratio_node", pv_ratio_node), ("pv_blend", pv_blend) , ("pv_scaleDefault", pv_scaleDefault)):
             self._exist_object_raise(node_name, method_name, False, True)
             if not node_name.strip():
                 raise ValueError(u"> ikManager.{} : {} 이름이 비어 있습니다.".format(method_name, field))
@@ -992,6 +994,7 @@ class ikManager():
         data.update({
             "pv_ratio_node": pv_ratio_node,
             "pv_blend": pv_blend,
+            "pv_scaleDefault": pv_scaleDefault,
             "destination_joint": destination_joint,
         })
         self.work_plan["core_node"]["pv_stretch_data"][distance_key] = data
@@ -2460,9 +2463,19 @@ class ikManager():
         total_length = self.work_plan["distance"].get("joint_total_length")
         if core_node_data.get("scaling_node") and total_length is None:
             raise ValueError(u"> ikManager : {} total_length 값이 None 입니다." .format(method_name))
+        
         distance_node = self.work_plan["distance"]["stretch_distance"].get("name")
         if core_node_data.get("ratio_node") and distance_node is None:
             raise ValueError(u"> ikManager : {} stretch_distance 이 None 입니다.".format(method_name))
+
+        is_pv_stretch_data = core_node_data.get("pv_stretch_data") or {}
+        for distance_key in is_pv_stretch_data:
+            pv_distance_node = self.work_plan["distance"][distance_key].get("name")
+            if not pv_distance_node or not cmds.objExists(pv_distance_node + ".distance"):
+                raise ValueError(
+                    u"> ikManager.{} : {}의 거리 노드가 없습니다."
+                    .format(method_name, distance_key)
+                )
         
         scaling_node = None
         ratio_node = None
@@ -2493,8 +2506,8 @@ class ikManager():
         if core_node_data.get("ratio_node") and distance_node:
             cnt_ratio_data = []
             if scaling_node:
-                cnt_ratio_data.append(scaling_node + ".outputX", "input2X")
-            cnt_ratio_data.append(distance_node + ".distance", "input1X")
+                cnt_ratio_data.append((scaling_node + ".outputX", "input2X"))
+            cnt_ratio_data.append((distance_node + ".distance", "input1X"))
             ratio_node, _  = self._create_node(
                 names = core_node_data.get("ratio_node"),
                 node_type="multiplyDivide",
@@ -2506,7 +2519,7 @@ class ikManager():
             )
         #----------------------------------------------------------condition
         isCondition = core_node_data["condition_node"]
-        if isCondition.get("name") and isCondition.get("operation"):
+        if isCondition.get("name") and isCondition.get("operation") is not None:
             cnt_condition_data = []
             if ratio_node:
                 cnt_condition_data.append( (ratio_node + ".outputX" , "colorIfTrueR") )
@@ -2552,12 +2565,18 @@ class ikManager():
                 source_input = None
                 if ratio_node:
                     source_input = ratio_node + ".outputX"
-                if stretch_blend_node:
-                    source_input = stretch_blend_node + ".outputR"
                 if condition_node:
                     source_input = condition_node + ".outColorR"
+                if stretch_blend_node:
+                    source_input = stretch_blend_node + ".outputR"
+                
                 #-----------------------------------------------------------volume divide
+
+
                 if core_node_data.get("volume_divide_node"):
+                    cnt_volume_data = []
+                    if source_input:
+                        cnt_volume_data = [(source_input , "input2X")]
                     volume_divide_node , _ = self._create_node(
                         names = core_node_data.get("volume_divide_node"),
                         node_type="multiplyDivide",
@@ -2567,7 +2586,7 @@ class ikManager():
                             "operation" : {"value" : 2},
 
                         },
-                        cnt_source_list = [ (source_input , "input1X") ],
+                        cnt_source_list = cnt_volume_data,
                         method_name=method_name
                     )
                 #-----------------------------------------------------------volume power
@@ -2606,30 +2625,74 @@ class ikManager():
                 if core_node_data.get("volume_offset_node"):
                     cnt_volume_offset_data = []
                     if volume_blend_node:
-                        cnt_volume_offset_data.append( (volume_blend_node + ".outColorR", "input1" ) )
+                        cnt_volume_offset_data.append( (volume_blend_node + ".outputR", "input1" ) )
                     volume_offset_node = self._create_node(
                         names = core_node_data.get("volume_offset_node"),
                         node_type= "addDoubleLinear",
+                        cnt_source_list = cnt_volume_offset_data,
                         method_name=method_name
                     )
         #-----------------------------------------------------------pv stretch
-        is_pv_stretch_data = core_node_data.get("pv_stretch_data")
         if is_pv_stretch_data:
             #-----------------------------------------------------------pv stretch dict - distance_key : pv_data
             for distance_key , data in is_pv_stretch_data.items():
-                if not distance_key in ("start_pv_distance", "end_pv_distance") or cmds.objExists(distance_key):
+                if not distance_key in ("start_pv_distance", "end_pv_distance"):
                     continue
                 pv_ratio_node = data.get("pv_ratio_node")
                 pv_blend = data.get("pv_blend")
+                pv_scaleDefault = data.get("pv_scaleDefault")
                 destination_joint = data.get("destination_joint")
+                distance = None
+                if self.work_plan["distance"].get(distance_key):
+                    if cmds.objExists(self.work_plan["distance"][distance_key].get("name")):
+                        distance = self.work_plan["distance"][distance_key].get("name")
+                
+                #-----------------------------------------------------------pv scaling
+                if pv_scaleDefault:
+                    cnt_scaling_data = []
+                    set_scaling_data = {"operation" : {"value" : 1}}
+                    is_scaleDefault = self.work_plan.get("scale_default") if cmds.objExists(self.work_plan.get("scale_default")) else None
+                    getlength = 0
+                    if distance:
+                        getlength = cmds.getAttr(distance + ".distance")
+                        if is_scaleDefault:  # 여기를 수정: 이 검사와 나눗셈을 추가
+
+                            cnt_scaling_data.append(
+                                (is_scaleDefault , "input2X")
+                            )
+
+                            scale_value = cmds.getAttr(is_scaleDefault)
+                            if scale_value == 0:
+                                raise ValueError( u"> ikManager.{} : {} 값이 0입니다.".format(method_name, is_scaleDefault))
+                            getlength = getlength / scale_value
+
+                        set_scaling_data.update(
+                            {"input1X": {"value": getlength}}
+                        )
+
+
+                    pv_scaleDefault , _ = self._create_node(
+                        names = pv_scaleDefault,
+                        node_type = "multiplyDivide",
+                        set_value_dict = set_scaling_data,
+                        cnt_source_list = cnt_scaling_data,
+                        method_name=method_name
+                    )
+
+
                 #-----------------------------------------------------------pv stretch ratio
                 if pv_ratio_node:
                     cnt_pv_ratio_data = []
                     set_value_dict = {"operation" : {"value" : 2} }
                     if distance_key:
-                        cnt_pv_ratio_data.append ( (distance_key, "input1")  )
-                        getlength = cmds.getAttr(distance_key + ".distance")
-                        set_value_dict["input2"] = {"value" : getlength}
+                        cnt_pv_ratio_data.append (
+                             (self.work_plan["distance"][distance_key]["name"] + ".distance", "input1X")  
+                        )
+                    if pv_scaleDefault and cmds.objExists(pv_scaleDefault):
+                        cnt_pv_ratio_data.append(
+                            (pv_scaleDefault + ".outputX" , "input2X")
+                        )
+                    
 
                     pv_ratio_node , _ = self._create_node(
                         names = pv_ratio_node,
@@ -2647,10 +2710,11 @@ class ikManager():
                         source_input = None
                         if ratio_node:
                             source_input = ratio_node + ".outputX"
-                        if stretch_blend_node:
-                            source_input = stretch_blend_node + ".outputR"
                         if condition_node:
                             source_input = condition_node + ".outColorR"
+                        if stretch_blend_node:
+                            source_input = stretch_blend_node + ".outputR"
+                        
                         cnt_pv_blend_data.append( (source_input , "color2R") )
                     
                     pv_blend , _ = self._create_node(
@@ -2666,7 +2730,6 @@ class ikManager():
                     )
 
 
-
     def build_cnt_attr(self):
         method_name = "build_cnt_attr"
         errors = [
@@ -2680,11 +2743,48 @@ class ikManager():
         volume_switch_attr_data = self.work_plan.get("volume_switch_attr")
         slider_attr_data = self.work_plan.get("slider_attr_plan")
         pv_stretch_attr_data = self.work_plan.get("pv_stretch_attr")
+        volume_offset_attr_data = self.work_plan.get("volume_offset_attr")
+
+        stretch_attr_name = None
+        stretch_attr_object = None
+
+        volume_attr_name = None
+        volume_attr_object = None
+
+        volume_offset_attr_name = None
+        volume_offset_attr_object = None
+
+        pv_stretch_attr_name = None
+        pv_stretch_attr_object = None
 
         if stretch_switch_attr_data:
+            stretch_attr_name = stretch_switch_attr_data.get("attr_name")
+            stretch_attr_object = stretch_switch_attr_data.get("object")
+
+        if volume_switch_attr_data:
+            volume_attr_name = volume_switch_attr_data.get("attr_name")
+            volume_attr_object = volume_switch_attr_data.get("object")
+
+        if volume_offset_attr_data:
+            volume_offset_attr_name = volume_offset_attr_data.get("attr_name")
+            volume_offset_attr_object = volume_offset_attr_data.get("object")
+
+        if pv_stretch_attr_data:
+            pv_stretch_attr_name = pv_stretch_attr_data.get("attr_name")
+            pv_stretch_attr_object = pv_stretch_attr_data.get("object")
+
+        
+        stretch_switch_setRange= None
+        volume_switch_setRange= None
+        pv_stretch_setRange= None
+
+        volume_offset_setRange= None
+        slider_add_setRange= None
+
+        if stretch_attr_name and stretch_attr_object:
             cnt_destination_stretch_switch_data = []
             cnt_source_stretch_switch_data = [
-                (stretch_switch_attr_data.get("object") + "." + stretch_switch_attr_data.get("attr_name") , "valueX")
+                (stretch_attr_object + "." + stretch_attr_name , "valueX")
 
             ]
             set_stretch_switch_data = {
@@ -2693,7 +2793,7 @@ class ikManager():
             }
             if self.work_plan["core_node"].get("stretch_blend_node"):
                 cnt_destination_stretch_switch_data.append( 
-                    ( "outputX"  , self.work_plan["core_node"].get("stretch_blend_node") + ".blender"  )
+                    ( "outValueX"  , self.work_plan["core_node"].get("stretch_blend_node") + ".blender"  )
 
                  )
                 
@@ -2702,8 +2802,8 @@ class ikManager():
             if stretch_switch_attr_data.get("max"):
                 set_stretch_switch_data["oldMaxX"] = {"value" : stretch_switch_attr_data.get("max")}
 
-            self._create_node(
-                names = stretch_switch_attr_data.get("name"),
+            stretch_switch_setRange, _ = self._create_node(
+                names = stretch_switch_attr_data.get("set_range_node"),
                 node_type = "setRange",
                 set_value_dict = set_stretch_switch_data,
                 cnt_source_list = cnt_source_stretch_switch_data,
@@ -2711,10 +2811,10 @@ class ikManager():
                 method_name=method_name
             )
 
-        if volume_switch_attr_data:
+        if volume_attr_name and volume_attr_object:
             cnt_destination_volume_switch_data = []
             cnt_source_volume_switch_data = [
-                (volume_switch_attr_data.get("object") + "." + volume_switch_attr_data.get("attr_name") , "valueX")
+                (volume_attr_object + "." + volume_attr_name , "valueX")
             ]
             set_volume_switch_data = {
                 "minX" : {"value" : 0},
@@ -2722,15 +2822,15 @@ class ikManager():
             }
             if self.work_plan["core_node"].get("volume_blend_node"):
                 cnt_destination_volume_switch_data.append(
-                    ( "outputX" , self.work_plan["core_node"].get("volume_blend_node") + ".blender" )
+                    ( "outValueX" , self.work_plan["core_node"].get("volume_blend_node") + ".blender" )
                 )
             if volume_switch_attr_data.get("min"):
                 set_volume_switch_data["oldMinX"] = {"value" : volume_switch_attr_data.get("min")}
             if volume_switch_attr_data.get("max"):
                 set_volume_switch_data["oldMaxX"] = {"value" : volume_switch_attr_data.get("max")}
 
-            self._create_node(
-                names = volume_switch_attr_data.get("name"),
+            volume_switch_setRange, _ = self._create_node(
+                names = volume_switch_attr_data.get("set_range_node"),
                 node_type = "setRange",
                 set_value_dict = set_volume_switch_data,
                 cnt_source_list = cnt_source_volume_switch_data,
@@ -2738,60 +2838,158 @@ class ikManager():
                 method_name=method_name
             )
 
-        if pv_stretch_attr_data:
+        if pv_stretch_attr_name and pv_stretch_attr_object:
             cnt_destination_pv_stretch_data = []
             cnt_source_pv_stretch_data = [
-                (pv_stretch_attr_data.get("object") + "." + pv_stretch_attr_data.get("attr_name") , "valueX")
+                (pv_stretch_attr_object + "." + pv_stretch_attr_name , "valueX")
             ]
             set_pv_stretch_data = {
+                "oldMinX" : {"value" : pv_stretch_attr_data.get("min")},
+                "oldMaxX" : {"value" : pv_stretch_attr_data.get("max")},
                 "minX" : {"value" : 0},
                 "maxX" : {"value" : 1}
             }
             if self.work_plan["core_node"].get("pv_stretch_data"):
+                for distance_key , data in self.work_plan["core_node"].get("pv_stretch_data").items():
+                    if data.get("pv_blend"):
+                        cnt_destination_pv_stretch_data.append(
+                            ("outValueX" , data.get("pv_blend") + ".blender" )
+                        )
+
+            pv_stretch_setRange, _ = self._create_node(
+                names = pv_stretch_attr_data.get("set_range_node"),
+                node_type = "setRange",
+                set_value_dict = set_pv_stretch_data,
+                cnt_source_list = cnt_source_pv_stretch_data,
+                cnt_destination_list = cnt_destination_pv_stretch_data,
+                method_name=method_name
+            )
+
+        if volume_offset_attr_name and volume_offset_attr_object:
+            source_plug = volume_offset_attr_object + "." + volume_offset_attr_name
+            exist_offset_node = self.work_plan["core_node"].get("volume_offset_node")
+
+            if exist_offset_node:
+                destination_plug = exist_offset_node + ".input2"
+
+                if cmds.objExists(source_plug) and cmds.objExists(destination_plug):
+                    setRange = volume_offset_attr_data.get("set_range_node")
+                    ratio = volume_offset_attr_data.get("set_ratio")
+                    min_value = volume_offset_attr_data.get("min")
+                    max_value = volume_offset_attr_data.get("max")
+
+                    mapping_data = (min_value, max_value, ratio)
+                    use_mapping = bool(setRange) and all(
+                        value is not None for value in mapping_data
+                    )
+
+                    if use_mapping:
+                        self._create_node(
+                            names=setRange,
+                            node_type="setRange",
+                            set_value_dict={
+                                "oldMinX": {"value": min_value},
+                                "oldMaxX": {"value": max_value},
+                                "minX": {"value": 0},
+                                "maxX": {"value": ratio},
+                            },
+                            cnt_source_list=[(source_plug, "valueX")],
+                            cnt_destination_list=[("outValueX", destination_plug)],
+                            method_name=method_name
+                        )
+                    else:
+                        cmds.connectAttr(source_plug, destination_plug, force=True)
+
+        if slider_attr_data:
+            for slider_attr_name_key , slider_plan_data in slider_attr_data.items():
+
+                slider_object = slider_plan_data.get("object")
+                slider_attr = slider_plan_data.get("attr_name")
+                if not slider_object or not slider_attr:
+                    continue
+
+                source_plug = slider_object + "." + slider_attr
+                if not cmds.objExists(source_plug):
+                    continue
+                
+
+                slider_setRange = slider_plan_data.get("set_range_node")
+                slider_minValue = slider_plan_data.get("min")
+                slider_maxValue = slider_plan_data.get("max")
+                slider_ratio = slider_plan_data.get("set_ratio")
+                slider_destination_joints = slider_plan_data.get("destination_joint")
+                slider_destination_nodes = []
+                joint_data = self.work_plan.get("joints")
+
+                if slider_destination_joints:
+                    slider_destination_joints =[
+                        Jnt for Jnt in slider_destination_joints if Jnt in joint_data
+                    ]
+                    #slider_destination_nodes =[
+                    #    joint_data[Jnt].get("slider_add_node") for Jnt in slider_destination_joints if all(joint_data[Jnt].get("slider_add_node"), cmds.objExists(joint_data[Jnt].get("slider_add_node")) ) 
+                    #]
+
+                    for Jnt in slider_destination_joints:
+                        joint_plan = joint_data[Jnt]
+                        if not joint_plan.get("connect_slider"):
+                            continue
+                        slider_add_node = joint_plan.get("slider_add_node")
+                        if not slider_add_node:
+                            continue
+                        if cmds.objExists(slider_add_node + ".input2"):
+                            slider_destination_nodes.append(slider_add_node)
+
+
+                slider_mapping_data = (slider_setRange ,slider_minValue ,slider_maxValue ,slider_ratio)
+                slider_use_mapping = bool(slider_setRange) and all(
+                    value is not None for value in slider_mapping_data
+                    )
+
+                if slider_use_mapping:
+                    cnt_slider_destination_data = []
+                    if slider_destination_nodes:
+                        cnt_slider_destination_data = [
+                            ("outValueX" , node + ".input2") for node in slider_destination_nodes
+                        ]
+                    slider_add_setRange, _ = self._create_node(
+                        names = slider_setRange,
+                        node_type = "setRange",
+                        cnt_source_list = [
+                            (slider_object + "." + slider_attr , "valueX")
+                            ],
+                        set_value_dict= {
+                                "oldMinX": {"value": slider_minValue},
+                                "oldMaxX": {"value": slider_maxValue},
+                                "minX": {"value": 0},
+                                "maxX": {"value": slider_ratio},
+                            },
+                        cnt_destination_list = cnt_slider_destination_data ,
+                        method_name=method_name
+                    )
+                else:
+                    for node in slider_destination_nodes:
+                        cmds.connectAttr(
+                            slider_object + "." + slider_attr ,
+                            node + ".input2",
+                            f =1
+                        )
+
+
+
                 
 
 
 
-                
-
-                
-                
-                
-
-
-                
+        #old code
+           
+                            
 
 
 
-            
-            
-            
-
-
-            
-
-            
-
-            
-
-
-
-
-        
-
-
-
-
-
-        
-
-
-
-
-
+                    
 
     #------------------------------------------------------------------------helper
-    def _create_node(self , names , node_type , method_name  , set_value_dict = None , cnt_source_list = None , cut_destination_dict = None):
+    def _create_node(self , names , node_type , method_name  , set_value_dict = None , cnt_source_list = None , cnt_destination_list = None):
         """Utility 노드를 생성하고 값 설정 및 입출력 연결을 일괄 처리한다.
 
         Args:
@@ -2802,7 +3000,7 @@ class ikManager():
                 형식의 set_attr 계획. compound 값은 sequence로 전달한다.
             cnt_source_dict (list, optional): ``외부 Source Plug: 새 노드 입력 속성``
                 형식의 연결 계획.
-            cut_destination_dict (list, optional): ``새 노드 출력 속성: 외부
+            cnt_destination_list (list, optional): ``새 노드 출력 속성: 외부
                 Destination Plug`` 형식의 연결 계획.
 
         Returns:
@@ -2829,8 +3027,8 @@ class ikManager():
             raise ValueError(u"> ikManager.{} : set_value_dict {}는 dict 자료형이어야합니다. " )
         if cnt_source_list and not isinstance( cnt_source_list , list ):
             raise ValueError(u"> ikManager.{} : cnt_source_list {}는 dict 자료형이어야합니다. " )
-        if cut_destination_dict and not isinstance( cut_destination_dict, list ):
-            raise ValueError(u"> ikManager.{} : cut_destination_dict {}는 dict 자료형이어야합니다. " )
+        if cnt_destination_list and not isinstance( cnt_destination_list, list ):
+            raise ValueError(u"> ikManager.{} : cnt_destination_list {}는 dict 자료형이어야합니다. " )
         try:
             node = cmds.createNode( node_type , n =  names ) 
             print_result["name"] = node
@@ -2897,9 +3095,9 @@ class ikManager():
                     print_result["error"].append("> ikManager.{} : 오류 내용 {}\n".format(method_name, e))
             print_result["sources"] = source_data
 
-        if cut_destination_dict:
+        if cnt_destination_list:
             destination_data = {}
-            for output_attr , destination in cut_destination_dict:
+            for output_attr , destination in cnt_destination_list:
                 try:
                     key_out_data = "{}.{}".format(node , output_attr)
                     cmds.connectAttr(key_out_data , destination ,f =1)
