@@ -6,6 +6,139 @@ import maya.mel as mel
 import os,sys
 
 
+try:
+    _STRING_TYPE = basestring
+except NameError:
+    _STRING_TYPE = str
+
+
+def _validate_attr_connect_options(method_name, set_value_dict, cnt_source_list, cnt_destination_list):
+    validation_data = (
+        ("set_value_dict", set_value_dict, dict),
+        ("cnt_source_list", cnt_source_list, list),
+        ("cnt_destination_list", cnt_destination_list, list),
+    )
+    for arg_name, arg_value, arg_type in validation_data:
+        if arg_value is not None and not isinstance(arg_value, arg_type):
+            raise TypeError(
+                u"> {} : {}는 {} 자료형이어야 합니다."
+                .format(method_name, arg_name, arg_type.__name__)
+            )
+
+
+def set_attr_connect_node(node, method_name, set_value_dict=None,
+                          cnt_source_list=None, cnt_destination_list=None):
+    """기존 Maya 노드의 속성값을 설정하고 입력과 출력을 연결한다.
+
+    속성값, 입력 연결, 출력 연결 순서로 작업한다. 연결할 때 대상 속성에
+    기존 입력이 있으면 새 입력으로 교체한다. 개별 작업이 실패하면
+    오류를 결과에 남기고 다음 항목을 처리한다.
+
+    Args:
+        node (str): 씬에 존재하는 노드 이름. 이름이 겹치면 전체 경로를 전달한다.
+        method_name (str): 오류 메시지에 표시할 호출자 이름.
+        set_value_dict (dict, optional): 이 노드의 속성 이름을 키로 쓴다.
+            각 값은 {"value": 값}이고 Maya 타입이 필요하면 "type"을 추가한다.
+            예를 들어 {"input1": {"value": (1, 2, 3), "type": "float3"}}.
+        cnt_source_list (list, optional): (외부 출력 플러그, 이 노드 입력 속성)
+            쌍의 목록. 예를 들어 [("rig_CTRL.scaleX", "input2X")].
+        cnt_destination_list (list, optional): (이 노드 출력 속성, 외부 입력 플러그)
+            쌍의 목록. 예를 들어 [("outputX", "arm_JNT.translateX")].
+
+    Returns:
+        tuple: (node, print_result). 결과에는 노드 이름과 타입, 설정한 값,
+            입력과 출력 연결, 오류 목록이 들어 있다. sources와 destinations는
+            출발 플러그마다 연결에 성공한 대상 플러그를 리스트로 기록한다.
+            연결 요청이 없어도 같은 형식으로 반환한다.
+
+    Raises:
+        ValueError: node가 씬에 있는 노드 하나를 가리키지 않을 때.
+        TypeError: 속성 설정 계획이 딕셔너리가 아니거나 연결 계획이 목록이 아닐 때.
+    """
+    if not isinstance(node, _STRING_TYPE) or not node.strip() or "." in node:
+        raise ValueError(
+            u"> {} : {}는 노드 이름이어야 합니다.".format(method_name, node)
+        )
+    node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
+    if not len(node_matches) == 1:
+        raise ValueError(
+            u"> {} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node)
+        )
+    _validate_attr_connect_options(method_name, set_value_dict, cnt_source_list, cnt_destination_list)
+
+    print_result = {
+        "name": node,
+        "node_type": cmds.nodeType(node_matches[0]),
+        "set_attr": {},
+        "sources": {},
+        "destinations": {},
+        "error": [],
+    }
+    compound_types = (
+        "double2", "double3",
+        "float2", "float3",
+        "long2", "long3",
+        "short2", "short3",
+    )
+
+    def record_error(error):
+        message = u"> {} : 오류 내용 {}".format(method_name, error)
+        print(message)
+        print_result["error"].append(message)
+
+    # 속성값을 먼저 설정해 연결 전의 초기값을 지정한다.
+    for input_attr, attr_data in (set_value_dict or {}).items():
+        try:
+            if not isinstance(attr_data, dict):
+                raise TypeError(u"{} : dict 자료형이어야 합니다.".format(input_attr))
+            if "value" not in attr_data:
+                raise ValueError(u"{} : value가 정의되지 않았습니다.".format(input_attr))
+
+            set_value = attr_data["value"]
+            set_type = attr_data.get("type")
+            flags = {"type": set_type} if set_type else {}
+            key_data = "{}.{}".format(node, input_attr)
+            if set_type in compound_types:
+                cmds.setAttr(key_data, *set_value, **flags)
+            else:
+                cmds.setAttr(key_data, set_value, **flags)
+            print_result["set_attr"][key_data] = set_value
+        except Exception as error:
+            record_error(error)
+
+    # 외부 출력은 전체 플러그로 받고, 이 노드의 입력에는 이름과 점을 붙인다.
+    for source_item in cnt_source_list or []:
+        try:
+            if not isinstance(source_item, (list, tuple)) or not len(source_item) == 2:
+                raise ValueError(
+                    u"cnt_source_list: {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다."
+                    .format(source_item)
+                )
+            source_obj_attr, node_attr = source_item
+            value_data = "{}.{}".format(node, node_attr)
+            cmds.connectAttr(source_obj_attr, value_data, force=True)
+            print_result["sources"].setdefault(source_obj_attr, []).append(value_data)
+        except Exception as error:
+            record_error(error)
+
+    # 이 노드의 출력에는 이름과 점을 붙이고, 외부 입력은 전달받은 플러그를 쓴다.
+    for destination_item in cnt_destination_list or []:
+        try:
+            if not isinstance(destination_item, (list, tuple)) or not len(destination_item) == 2:
+                raise ValueError(
+                    u"cnt_destination_list: {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다."
+                    .format(destination_item)
+                )
+            output_attr, destination = destination_item
+            key_out_data = "{}.{}".format(node, output_attr)
+            cmds.connectAttr(key_out_data, destination, force=True)
+            print_result["destinations"].setdefault(key_out_data, []).append(destination)
+        except Exception as error:
+            record_error(error)
+
+    return node, print_result
+
+
 def isDag(node_name):
     '''
     주어진 노드가 DAG(Directed Acyclic Graph) 노드인지, 즉 씬 뷰에 존재하는 오브젝트인지 판별합니다.

@@ -6,6 +6,60 @@ import os,sys
 
 
 from autoRig.tools import controlObject, naming
+
+
+def create_node(names, node_type, method_name, set_value_dict=None,
+                cnt_source_list=None, cnt_destination_list=None):
+    """Maya 노드를 만들고 속성값과 입출력 연결을 설정한다.
+
+    Maya가 반환하는 실제 이름으로 속성과 연결을 설정한다. 요청한 이름이
+    이미 있으면 Maya가 새로 붙인 이름이 반환된다.
+
+    Args:
+        names (str): Maya에 요청할 노드 이름.
+        node_type (str): Maya 노드 타입. 예를 들어 "multiplyDivide" 또는 "setRange".
+        method_name (str): 오류 메시지에 표시할 호출자 이름.
+        set_value_dict (dict, optional): 속성 이름과 초기값 계획.
+            예를 들어 {"input1X": {"value": 5}}.
+        cnt_source_list (list, optional): (외부 출력 플러그, 새 노드의 입력 속성) 목록.
+        cnt_destination_list (list, optional): (새 노드의 출력 속성, 외부 입력 플러그) 목록.
+
+    Returns:
+        tuple: 실제 노드 이름과 작업 결과. 결과 형식은
+            controlObject.set_attr_connect_node()와 같다. 개별 설정이나 연결
+            오류는 결과의 "error"에 기록된다.
+
+    Raises:
+        ValueError: 요청한 이름이나 타입이 비었거나 Maya가 타입을 인식하지 못할 때.
+        TypeError: 속성 설정 계획 또는 연결 계획의 자료형이 잘못됐을 때.
+        RuntimeError: Maya에서 노드를 생성할 수 없을 때.
+    """
+    for arg_name, arg_value in (("names", names), ("node_type", node_type)):
+        if not isinstance(arg_value, controlObject._STRING_TYPE) or not arg_value.strip():
+            raise ValueError(
+                u"> {} : {}는 비어 있지 않은 문자열이어야 합니다.".format(method_name, arg_name)
+            )
+
+    # 계획 자료형이 잘못되면 씬에 노드를 추가하기 전에 중단한다.
+    controlObject._validate_attr_connect_options(
+        method_name, set_value_dict, cnt_source_list, cnt_destination_list
+    )
+    node = cmds.createNode(node_type, name=names)
+    actual_type = cmds.nodeType(node)
+    # Maya가 등록되지 않은 타입 대신 만든 임시 노드를 지운다.
+    if actual_type in ("unknown", "unknownDag", "unknownTransform") and not actual_type == node_type:
+        cmds.delete(node)
+        raise ValueError(u"> {} : {}는 등록된 Maya 노드 타입이 아닙니다.".format(method_name, node_type))
+
+    return controlObject.set_attr_connect_node(
+        node,
+        method_name,
+        set_value_dict=set_value_dict,
+        cnt_source_list=cnt_source_list,
+        cnt_destination_list=cnt_destination_list,
+    )
+
+
 class setup_multMarix():
     def __init__(self , names = None):
         try:
