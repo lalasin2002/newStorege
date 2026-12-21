@@ -1,5 +1,5 @@
 {
-    "groupingCount": 1,
+    "groupingCount": 2,
     "mainMatch": 0,
     "subMatch": 4,
     "groupingPrefix": false,
@@ -73,7 +73,7 @@
     "cntParentTranslate": true,
     "cntParentRotate": true,
     "cntParentScale": true,
-    "createMeshCurveThresHold": 19.0,
+    "createMeshCurveThresHold": 15.0,
     "createMeshCurveSize": 1.025,
     "createMeshCurveGetName": true,
     "InsertCurveTarget": 1,

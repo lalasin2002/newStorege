@@ -463,7 +463,7 @@ try:
     JntSpline.createCrv()
     JntSpline.setStretch("stretch",0,1)
     JntSpline.setVolume("volume",0,1)
-    #JntSpline.setFold("Fold")
+    JntSpline.setFold("Fold" , 0, 10)
     JntSpline.setIKBuild()
 finally:        
     cmds.undoInfo(closeChunk=True)

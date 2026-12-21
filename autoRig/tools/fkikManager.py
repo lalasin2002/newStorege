@@ -3823,10 +3823,98 @@ class ikManager():
                             brk_destionation_list=None):
         """지정한 Maya 노드의 입력 및 출력 연결을 해제한다.
 
-        입력은 (외부 출력 플러그, 이 노드의 입력 속성), 출력은 (이 노드의
-        출력 속성, 외부 입력 플러그) 쌍으로 받는다. 외부 플러그가 None이면
-        이 노드의 해당 속성에 연결된 플러그를 찾는다. 반환 딕셔너리에는
-        해제한 외부 플러그와 항목별 오류가 들어 있다.
+        지정한 노드의 속성을 기준으로 들어오는 연결과 나가는 연결을 각각
+        해제할 수 있다. 속성 이름 앞에는 node가 자동으로 붙으며, 외부
+        플러그는 "노드이름.속성" 형식으로 전달한다.
+
+        Args:
+            node (str): 연결을 해제할 기준 노드. 이름이 중복되면 전체 경로로 지정한다.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            brk_sources_list (list, optional): (외부 출력 플러그, 기준 노드의 입력 속성)
+                쌍의 목록. 외부 출력 플러그를 None으로 지정하면 해당 입력 속성에
+                연결된 소스를 찾아 해제한다.
+            brk_destionation_list (list, optional): (기준 노드의 출력 속성, 외부 입력 플러그)
+                쌍의 목록. 외부 입력 플러그를 None으로 지정하면 해당 출력 속성에
+                연결된 모든 대상을 찾아 해제한다.
+
+        Returns:
+            dict: 노드 이름(name), 노드 타입(node_type), 해제에 성공한 외부
+                출력 플러그 목록(break_sources), 외부 입력 플러그 목록
+                (braek_destinations), 오류 메시지 목록(error).
+
+        Raises:
+            ValueError: 노드 이름이 유효하지 않거나 노드를 하나로 찾을 수 없을 때,
+                또는 연결 목록이 list 자료형이 아닐 때.
+
+        Examples:
+            1. 특정 입력 및 출력 연결만 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[("rig_CTRL.scaleX", "input2X")],
+                    brk_destionation_list=[("outputX", "arm_JNT.translateX")]
+                )
+
+            위 연결들이 존재하여 정상적으로 해제되면 반환값은 다음과 같다.
+
+                {
+                    "name": "arm_length_md",
+                    "node_type": "multiplyDivide",
+                    "break_sources": ["rig_CTRL.scaleX"],
+                    "braek_destinations": ["arm_JNT.translateX"],
+                    "error": []
+                }
+
+            2. 외부 플러그 이름을 모를 때 해당 속성의 연결을 자동으로 찾아 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input1X"), (None, "input2X")],
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            input1X, input2X의 입력 연결과 outputX의 모든 출력 연결을 해제한다.
+            지정하지 않은 속성의 연결은 유지한다.
+
+            3. 입력 연결만 해제하고 출력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input2X")],
+                    brk_destionation_list=None
+                )
+
+            arm_length_md.input2X에 들어오는 연결을 찾아 해제한다.
+
+            4. 출력 연결만 해제하고 입력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            arm_length_md.outputX에서 나가는 모든 연결을 해제한다.
+
+            5. 입력과 출력 목록을 모두 None으로 지정한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=None
+                )
+
+            노드 정보만 반환하며 어떠한 연결도 해제하지 않는다.
+
+        연결 목록 자체가 None 또는 빈 리스트이면 해당 방향은 처리하지 않는다.
+        튜플 안의 None은 외부 플러그 위치에만 사용한다.
+        자동 탐색 시 연결이 없으면 건너뛴다. 항목별 검증이나 해제에 실패하면
+        error에 기록하고 다음 항목을 계속 처리한다.
         """
         if not isinstance(node, self.string_type) or not node.strip() or "." in node:
             raise ValueError( u"> ikManager.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
@@ -4528,28 +4616,30 @@ class fkikManger():
             "min" : None,
             "max" : None,
             "set_range_node" :None,
-            "blend_plan" : None
-        }
-        self.switch_control_plan = {
-            
-
+            "blend_plan" : None,
+            "blend_vis" : None
         }
         self.switch_object_plan = {
             "blend_node" : None,
-            
-
             "start_blend_object" : None,
             "end_blend_object" : None,
 
             "blend_constraint" : {
-                "parentConstraint" : None,
-                "pointConstraint" : None,
-                "orientConstraint" : None,
-                "scaleConstaint" : None
+                "parentConstraint" : False,
+                "pointConstraint" : False,
+                "orientConstraint" : False,
+                "scaleConstaint" : False
 
             },
             "scale_mode" : None,
             "blend_scale_node" : None,
+            "constraint_node" : None,
+            "scale_constraint_node" : None
+        }
+        self.switch_vis_plan = {
+            "blend_vis_node" : None,
+            "start_blend_object" : None,
+            "end_blend_object" : None
         }
 
         self.scale_modes = ("connect" , "constraint")
@@ -4659,7 +4749,7 @@ class fkikManger():
             )
         
         if not destination_target in self.work_plan("blend_plan"):
-            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(destination_target))
+            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name ,destination_target))
 
         self.work_plan["blend_plan"][destination_target].update(
             {"blend_node" : blend_node_name}
@@ -4688,7 +4778,115 @@ class fkikManger():
             run_raise= True
             )
 
+        if not destination_target in self.work_plan("blend_plan"):
+            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
         
+        
+        self.work_plan["blend_plan"][destination_target].update(
+            {"blend_scale_node" : blend_scale_node_name,
+            "scale_mode" : "connect"}
+        )
+
+    def define_blend_scaleConstraint(self , destination_target ):
+        method_name= "define_blend_scaleConstraint"
+        self._check_item(
+            item = destination_target,
+            method_name=method_name,
+            var_string= "destination_target",
+            check_None= True,
+            check_exist= True,
+            check_str= True,
+            run_print= True,
+            run_raise= True
+        )
+        if not destination_target in self.work_plan("blend_plan"):
+            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
+
+
+        self.work_plan["blend_plan"][destination_target].update(
+            {"blend_scale_node" : None,
+            "scale_mode" : "constraint"}
+        )
+        self.work_plan["blend_plan"][destination_target]["blend_constraint"].update(
+            { "scaleConstaint" : True}
+        )
+
+
+
+    def define_blend_basicConstaint(self , destination_target , set_parentConstraint = False , set_pointConstraint = False , set_orientConstraint = False ):
+        method_name= "define_blend_basicConstaint"
+        self._check_item(
+            item = destination_target,
+            method_name=method_name,
+            var_string= "destination_target",
+            check_None= True,
+            check_exist= True,
+            check_str= True,
+            run_print= True,
+            run_raise= True
+        )
+        if not destination_target in self.work_plan("blend_plan"):
+            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
+
+        check_task = [
+            ( "set_parentConstraint" , set_parentConstraint),
+            ( "set_pointConstraint" , set_pointConstraint),
+            ( "set_orientConstraint" , set_orientConstraint) 
+        ]
+
+        for var_name , var in check_task:
+            self._bool_raise(
+                var , method_name
+            )
+
+        constraint_data = {
+            "parentConstraint" : set_parentConstraint,
+            "pointConstraint" : set_pointConstraint,
+            "orientConstraint" : set_orientConstraint
+        }
+
+        self.work_plan["blend_plan"][destination_target]["blend_constraint"].update(
+            constraint_data
+        )
+
+
+    def define_vis_blend(self , blend_node  , start_blend_object , end_blend_object):
+        method_name = "define_vis_blend"
+        self._check_item(
+            item = blend_node,
+            method_name=method_name,
+            var_string= "blend_node",
+            check_None= True,
+            check_exist= False,
+            check_str= True,
+            run_print= True,
+            run_raise= True
+        )
+        self._check_item(
+            item = start_blend_object,
+            method_name=method_name,
+            var_string= "start_blend_object",
+            check_None= True,
+            check_exist= True,
+            check_str= True,
+            run_print= True,
+            run_raise= True
+        )
+        self._check_item(
+            item = end_blend_object,
+            method_name=method_name,
+            var_string= "end_blend_object",
+            check_None= True,
+            check_exist= True,
+            check_str= True,
+            run_print= True,
+            run_raise= True
+        )
+
+        copy_data = self._copy_data(self.switch_vis_plan)
+        copy_data["blend_vis_node"] = blend_node
+        copy_data["start_blend_object"]=start_blend_object
+        copy_data["end_blend_object"]=end_blend_object
 
 
 
@@ -4715,18 +4913,257 @@ class fkikManger():
             if message:
                 strings.append(message)
 
-        for var in check_floats:
-            check_item = self.work_plan.get(var)
-            if check_item is None:
-                strings.append("> fkikManager.{method} : {var} 는 None 상태입니다." .format(method = method_name , var = var) )
+        min_value, max_value = (self.work_plan.get(var) for var in check_floats)
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (min_value, max_value)):
+            strings.append(u"> fkikManger.{} : min과 max는 숫자여야 합니다.".format(method_name))
+        elif not min_value < max_value:
+            strings.append(u"> fkikManger.{} : min은 max보다 작아야 합니다.".format(method_name))
 
         
         error = u"\n".join(strings)
         if run_print and error:
             print(error)
         return error
+
+    def check_objectBlend_data(self , run_print = True):
+        method_name=  "check_objectBlend_data"
+        strings = []
+        check_nodes = ("blend_node" , "start_blend_object" ,"end_blend_object" )
+        check_constraints = ("parentConstraint" , "pointConstraint" , "orientConstraint" ,"scaleConstaint")
+
+
+        blend_plan_data = self.work_plan.get("blend_plan")
+
+        for destination_target , data in blend_plan_data.items():
+            if destination_target:
+                message =  self._check_item(
+                    item = destination_target,
+                    method_name= method_name,
+                    var_string= destination_target,
+                    check_None = True,
+                    check_exist = True,
+                    check_str= True,
+                    run_print= False,
+                    run_raise= False
+                )
+                if message:
+                    strings.append(message)
+
+                if data:
+                    message = None
+                    for check_key in check_nodes:
+                        message = self._check_item(
+                                item = data[check_key],
+                                method_name= method_name,
+                                var_string= check_key,
+                                check_None = True,
+                                check_exist = True,
+                                check_str= True,
+                                run_print= False,
+                                run_raise= False
+                            )
+
+                        if message:
+                            strings.append(message)
+                    constraint_data = data.get("blend_constraint")
+
+                    main_constraint = None
+                    for  var   in check_constraints:
+                        check = constraint_data[var]
+                        if main_constraint is None and var in  ("parentConstraint" ,"pointConstraint" ): 
+                            if check == True:
+                                main_constraint = check
+
+                    if main_constraint is None:
+                        strings.append( u"> fkikManager.{} : 'parentConstraint' , 'pointConstraint' 중 True가 아닙니다." .format(method_name))
+                    
+        error = u"\n".join(strings)
+        if run_print and error:
+            print(error)
+        return error    
+
+
+    def build_scaleBlend(self):
+        method_name = "build_scaleBlend"  
+        errors = [
+            self.check_objectBlend_data()
+        ]
+        string = u"\n".join(error for error in errors if error)
+        if string:
+            raise ValueError(string)
+
+        blend_data = self.work_plan.get("blend_plan")
+        if blend_data is None:
+            raise ValueError(u"> fkikManager.{} : blend_plan 에 작업계획이 없습니다.".format(method_name))
+        
+        for destination_target , data in blend_data.items():
+
+            start_blend_object = data.get("start_blend_object")
+            end_blend_object = data.get("end_blend_object")
+            blend_node = data.get( "blend_node")
+            scale_mode = data.get("scale_mode")
+            scale_node = data.get("blend_scale_node")
+
+            if not all(destination_target , start_blend_object , end_blend_object):
+                continue
+
+
+            self._break_connect_node(
+                node = destination_target,
+                method_name= method_name,
+                brk_sources_list = [
+                    (None , "scaleX"),
+                    (None , "scaleY"),
+                    (None , "scaleZ")
+                ]
+                
+            )
+
+            if scale_mode == "connect" and scale_node:
+                cnt_source_data =[
+                    ("{start}.scaleX".format(start_blend_object) , "color2R" ),
+                    ("{start}.scaleY".format(start_blend_object) , "color2G" ),
+                    ("{start}.scaleZ".format(start_blend_object) , "color2B" ),
+
+                    ("{end}.scaleX".format(end_blend_object) , "color1R" ),
+                    ("{end}.scaleY".format(end_blend_object) , "color1G" ),
+                    ("{end}.scaleZ".format(end_blend_object) , "color1B" )
+                ]
+                cnt_destination_data = [
+                    ("outputR" , "{des}.scaleX" .format(destination_target)),
+                    ("outputG" , "{des}.scaleY" .format(destination_target)),
+                    ("outputB" , "{des}.scaleZ" .format(destination_target))
+                ]
+
+                scale_node , _ = self._create_node(
+                    names = scale_node,
+                    method_name= method_name,
+                    node_type= "blendColors",
+                    set_value_dict= None,
+                    cnt_source_list= cnt_source_data,
+                    cnt_destination_list= cnt_destination_data
+                )
+
+
+            elif scale_mode == "constraint" and blend_node:
+                blend_constraint = cmds.scaleConstraint(start_blend_object , end_blend_object , destination_target , mo =1)[0]
+                set_value_data = {
+                        "color1G" : {"value" : 1},
+                        "color2R" : {"value" : 1}
+                    }
+
+                cnt_destination_data = [
+                    ("outputG" , "{blend}.{start}W0".format(blend = blend_constraint , start =start_blend_object ) ),
+                    ("outputR" , "{blend}.{end}W1" .format(blend = blend_constraint ,end = end_blend_object) )
+                    ]
+
+                if cmds.objExists(blend_node):
+                    self._set_attr_connect_node(
+                        node = blend_node,
+                        method_name= method_name,
+                        cnt_source_list =  cnt_source_data,
+                        cnt_destination_list= cnt_destination_data
+                    )
+                else:
+                    blend_node , _ = self._create_node(
+                        names = blend_node,
+                        method_name= method_name,
+                        set_value_dict= set_value_data,
+                        cnt_destination_list= cnt_destination_data,
+                        cnt_source_list= None
+                    )
+                self.work_plan["blend_plan"][destination_target]["scale_constraint_node"] = blend_constraint
+                
+
+
+
+                
+
+
+
+
+
+
+
+    def build_objectBlend(self):
+        method_name = "build_objectBlend"    
+        errors = [
+            self.check_objectBlend_data()
+        ]
+        string = u"\n".join(error for error in errors if error)
+        if string:
+            raise ValueError(string)
         
 
+        blend_data = self.work_plan.get("blend_plan")
+
+        if blend_data is None:
+            raise ValueError(u"> fkikManager.{} : blend_plan 에 작업계획이 없습니다.".format(method_name))
+
+
+        for destination_target , data in blend_data.items():
+            
+            parent_check = data["blend_constraint"].get("parentConstraint")
+            point_check = data["blend_constraint"].get("pointConstraint")
+
+            start_blend_object = data.get("start_blend_object")
+            end_blend_object = data.get("end_blend_object")
+            blend_node = data.get( "blend_node")
+            blend_constraint = None
+            
+
+            if all(destination_target , start_blend_object , end_blend_object):
+                if parent_check:
+                    blend_constraint = cmds.parentConstraint(start_blend_object ,end_blend_object, destination_target , mo =1)[0]
+                if blend_constraint is None and point_check:
+                    blend_constraint = cmds.pointConstraint(start_blend_object ,end_blend_object, destination_target , mo =1)[0]
+
+            
+            if blend_node:
+                cnt_destination_data = [
+                        ("outputG" , "{blend}.{start}W0".format(blend = blend_constraint , start =start_blend_object ) ),
+                        ("outputR" , "{blend}.{end}W1" .format(blend = blend_constraint ,end = end_blend_object) )
+                ]
+                set_value_data = {
+                        "color1G" : {"value" : 1},
+                        "color2R" : {"value" : 1}
+                    }
+
+
+                if cmds.objExists(blend_node):
+                    self._set_attr_connect_node(
+                        names= blend_node,
+                        method_name= method_name,
+                        set_value_dict= set_value_data,
+                        cnt_destination_list=cnt_destination_data
+                    )
+                else:
+                    blend_node, _ = self._create_node(
+                        names= blend_node,
+                        node_type= "blendColors",
+                        method_name= method_name,
+                        set_value_dict= set_value_data,
+                        cnt_destination_list=cnt_destination_data
+                    )
+
+                self.work_plan["blend_plan"][destination_target]["constraint_node"] = blend_constraint
+                
+            
+            
+
+
+
+                
+
+        
+
+
+
+
+
+
+    
+        
 
     def bulid_attr(self):
         method_name = "bulid_attr"
@@ -4811,8 +5248,6 @@ class fkikManger():
         self.work_plan["set_range_node"] = setRange
 
             
-            
-
 
         
 
@@ -4849,10 +5284,98 @@ class fkikManger():
                             brk_destionation_list=None):
         """지정한 Maya 노드의 입력 및 출력 연결을 해제한다.
 
-        입력은 (외부 출력 플러그, 이 노드의 입력 속성), 출력은 (이 노드의
-        출력 속성, 외부 입력 플러그) 쌍으로 받는다. 외부 플러그가 None이면
-        이 노드의 해당 속성에 연결된 플러그를 찾는다. 반환 딕셔너리에는
-        해제한 외부 플러그와 항목별 오류가 들어 있다.
+        지정한 노드의 속성을 기준으로 들어오는 연결과 나가는 연결을 각각
+        해제할 수 있다. 속성 이름 앞에는 node가 자동으로 붙으며, 외부
+        플러그는 "노드이름.속성" 형식으로 전달한다.
+
+        Args:
+            node (str): 연결을 해제할 기준 노드. 이름이 중복되면 전체 경로로 지정한다.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            brk_sources_list (list, optional): (외부 출력 플러그, 기준 노드의 입력 속성)
+                쌍의 목록. 외부 출력 플러그를 None으로 지정하면 해당 입력 속성에
+                연결된 소스를 찾아 해제한다.
+            brk_destionation_list (list, optional): (기준 노드의 출력 속성, 외부 입력 플러그)
+                쌍의 목록. 외부 입력 플러그를 None으로 지정하면 해당 출력 속성에
+                연결된 모든 대상을 찾아 해제한다.
+
+        Returns:
+            dict: 노드 이름(name), 노드 타입(node_type), 해제에 성공한 외부
+                출력 플러그 목록(break_sources), 외부 입력 플러그 목록
+                (braek_destinations), 오류 메시지 목록(error).
+
+        Raises:
+            ValueError: 노드 이름이 유효하지 않거나 노드를 하나로 찾을 수 없을 때,
+                또는 연결 목록이 list 자료형이 아닐 때.
+
+        Examples:
+            1. 특정 입력 및 출력 연결만 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[("rig_CTRL.scaleX", "input2X")],
+                    brk_destionation_list=[("outputX", "arm_JNT.translateX")]
+                )
+
+            위 연결들이 존재하여 정상적으로 해제되면 반환값은 다음과 같다.
+
+                {
+                    "name": "arm_length_md",
+                    "node_type": "multiplyDivide",
+                    "break_sources": ["rig_CTRL.scaleX"],
+                    "braek_destinations": ["arm_JNT.translateX"],
+                    "error": []
+                }
+
+            2. 외부 플러그 이름을 모를 때 해당 속성의 연결을 자동으로 찾아 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input1X"), (None, "input2X")],
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            input1X, input2X의 입력 연결과 outputX의 모든 출력 연결을 해제한다.
+            지정하지 않은 속성의 연결은 유지한다.
+
+            3. 입력 연결만 해제하고 출력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input2X")],
+                    brk_destionation_list=None
+                )
+
+            arm_length_md.input2X에 들어오는 연결을 찾아 해제한다.
+
+            4. 출력 연결만 해제하고 입력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            arm_length_md.outputX에서 나가는 모든 연결을 해제한다.
+
+            5. 입력과 출력 목록을 모두 None으로 지정한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=None
+                )
+
+            노드 정보만 반환하며 어떠한 연결도 해제하지 않는다.
+
+        연결 목록 자체가 None 또는 빈 리스트이면 해당 방향은 처리하지 않는다.
+        튜플 안의 None은 외부 플러그 위치에만 사용한다.
+        자동 탐색 시 연결이 없으면 건너뛴다. 항목별 검증이나 해제에 실패하면
+        error에 기록하고 다음 항목을 계속 처리한다.
         """
         if not isinstance(node, self.string_type) or not node.strip() or "." in node:
             raise ValueError( u"> fkikManger.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
