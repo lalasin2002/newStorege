@@ -4602,8 +4602,90 @@ class ikManager():
 
         return transform , node
 
-class fkikManger():
+class fkikManager():
+    """FK/IK 전환 속성과 결과 오브젝트의 블렌드 네트워크를 계획하고 구성한다.
+
+    두 입력 오브젝트를 Constraint, Scale, Visibility에 사용한다. 하나의
+    스위치 속성을 setRange로 0~1 범위로 변환하여 모든 블렌드 노드를 제어한다.
+    최솟값은 첫 번째 입력(FK), 최댓값은 두 번째 입력(IK)에 대응한다.
+
+    사용 단계:
+        define_* : 작업계획 등록
+        check_*  : 작업계획 검증 및 오류 문자열 반환
+        build_*  : 노드 생성 및 Maya 씬 연결
+        connect_switch_to_blends : 스위치와 각 블렌드 노드 연결
+
+    Example:
+        # 1. 매니저 생성 및 씬 오브젝트 지정
+        manager = fkikManager()
+        fks = ["fk{}".format(i+1) for i in range(2)]
+        iks = ["ik{}".format(i+1) for i in range(2)]
+        fkiks = ["fkik{}".format(i+1) for i in range(2)]
+        ctrl = "ctrl"
+
+        # 2. 스위치 속성과 setRange 노드 등록
+        manager.define_switch_attr(
+            object_name=ctrl,
+            attr_name="test",
+            min_value=0,
+            max_value=10
+        )
+        manager.define_switch_range_node("fkik_setRange")
+
+        # 3. 결과 조인트별 Constraint 및 Scale 블렌드 등록
+        for i in range(2):
+            manager.define_blend_targets(
+                destination_target=fkiks[i],
+                blend_target0=fks[i],
+                blend_target1=iks[i]
+            )
+            manager.define_constraint_blend_node(
+                destination_target=fkiks[i],
+                blend_node_name="{}_fkik_blendColors".format(fkiks[i])
+            )
+            manager.define_transform_constraints(
+                destination_target=fkiks[i],
+                set_parentConstraint=True
+            )
+            manager.define_scale_blend_node(
+                destination_target=fkiks[i],
+                blend_scale_node_name="{}_scale_BC".format(fkiks[i])
+            )
+
+        # 4. Visibility 전환 등록 (필요한 경우)
+        manager.define_visibility_blend(
+            "{}_vis_BC".format(fkiks[0]),
+            fks[0],
+            iks[0]
+        )
+
+        # 5. 네트워크 생성 및 스위치 연결
+        manager.build_switch_attr()
+        manager.build_transform_blend()
+        manager.build_scale_blend()
+        manager.build_visibility_blend()
+        manager.connect_switch_to_blends()
+
+    예제의 입력 조인트, 결과 조인트, 컨트롤은 Maya 씬에 미리 존재해야 한다.
+    Constraint, Scale, Visibility용 blendColors에는 서로 다른 이름을 지정한다.
+    """
     def __init__(self):
+        """FK/IK 전환에 필요한 작업계획과 대상별 기본 데이터를 초기화한다.
+
+        work_plan:
+            object, attr, min, max: 전환 속성의 소유 노드, 속성명, 입력 범위.
+            set_range_node: 전환값을 0~1로 변환하는 setRange 노드 이름.
+            blend_plan: 출력 대상별 FK/IK 오브젝트와 Constraint, Scale 연결 계획.
+            blend_vis: Visibility 제어용 blendColors 노드별 작업계획.
+
+        switch_object_plan과 switch_vis_plan은 신규 등록 시 깊은 복사에 사용하는
+        기본 딕셔너리이다. scale_modes는 Scale 연결 방식인 connect와 constraint를
+        정의한다. 생성자 호출만으로 Maya 씬에 노드나 속성이 생성되지는 않는다.
+
+        Example:
+            manager = fkikManager()
+            pprint.pprint(manager.work_plan)
+        """
         try:
             self.string_type = basestring
         except NameError:
@@ -4616,8 +4698,8 @@ class fkikManger():
             "min" : None,
             "max" : None,
             "set_range_node" :None,
-            "blend_plan" : None,
-            "blend_vis" : None
+            "blend_plan" : {},
+            "blend_vis" : {}
         }
         self.switch_object_plan = {
             "blend_node" : None,
@@ -4634,6 +4716,7 @@ class fkikManger():
             "scale_mode" : None,
             "blend_scale_node" : None,
             "constraint_node" : None,
+            "orient_constraint_node" : None,
             "scale_constraint_node" : None
         }
         self.switch_vis_plan = {
@@ -4644,8 +4727,34 @@ class fkikManger():
 
         self.scale_modes = ("connect" , "constraint")
 
-    def define_switch_object(self , object_name , attr_name = "fkik" , min_value = 0 , max_value = 10 ):
-        method_name = "define_switch_object"
+    def define_switch_attr(self , object_name , attr_name = "fkik" , min_value = 0 , max_value = 10 ):
+        """FK/IK 전환 속성을 소유할 오브젝트와 값의 범위를 등록한다.
+
+        등록한 값은 work_plan의 object, attr, min, max에 저장된다.
+        기존 스위치 설정이 있다면 이 네 값을 갱신한다. 실제 사용자 속성 생성과
+        setRange 노드 연결은 build_switch_attr()에서 실행된다.
+
+        Args:
+            object_name (str): 씬에 존재하는 스위치 컨트롤 또는 노드 이름.
+            attr_name (str): 생성할 사용자 속성 이름. 기본값은 "fkik".
+                "ctrl.fkik"처럼 플러그 전체를 넘기지 않고 속성명만 입력한다.
+            min_value (int or float): 스위치의 최솟값. 기본값은 0.
+            max_value (int or float): 스위치의 최댓값. 기본값은 10.
+
+        Returns:
+            None: 등록 결과는 work_plan에 저장된다.
+
+        Raises:
+            ValueError: 대상이 존재하지 않거나 문자열 검증에 실패하는 경우,
+                범위가 숫자가 아니거나 bool인 경우, min_value >= max_value인 경우.
+
+        Example:
+            manager.define_switch_attr("arm_CTRL", "fkik", 0, 10)
+
+            # work_plan: object="arm_CTRL", attr="fkik", min=0, max=10
+            # 이후 build_switch_attr()가 arm_CTRL.fkik을 생성하고 0~1 범위로 변환한다.
+        """
+        method_name = "define_switch_attr"
         self._check_item(
             item = object_name, 
             method_name=method_name,
@@ -4672,18 +4781,7 @@ class fkikManger():
         if not min_value < max_value:
             raise ValueError(u"> fkikManger.{} : min_value는 max_value보다 작아야 합니다.".format(method_name))
         
-        attr_plan = self._copy_data(self.switch_control_plan)
-        '''
-        exist_attr = cmds.attributeQuery(attr_name , node = object_name , ex =True )
-        if not exist_attr :
-            self._set_custom_attr(
-                item = object_name,
-                attr_name = attr_name,
-                method_name= method_name,
-                min = min_value,
-                max = max_value
-                )
-        '''
+        #attr_plan = self._copy_data(self.switch_control_plan)
         self.work_plan["object"] = object_name
         self.work_plan["attr"] = attr_name
         self.work_plan["min"] = min_value
@@ -4691,8 +4789,32 @@ class fkikManger():
         
 
 
-    def define_switch_attr_setRange(self, node_name ):
-        method_name = "set_switch_attr_setRange"
+    def define_switch_range_node(self, node_name ):
+        """FK/IK 스위치의 입력 범위를 0~1로 변환할 노드 이름을 등록한다.
+
+        work_plan["set_range_node"]에 생성 예정 이름을 저장한다. 기존 Maya 노드의
+        이름을 등록할 수도 있으며, 씬에서의 타입 검사는 build_switch_attr()에서 수행한다.
+        define_switch_attr()의 입력 범위와 함께 사용된다.
+
+        Args:
+            node_name (str): setRange 노드 이름. 아직 씬에 없어도 된다.
+                None, 빈 문자열, 공백만 있는 문자열은 허용하지 않는다.
+
+        Returns:
+            None: 작업계획에 노드 이름을 기록한다.
+
+        Raises:
+            ValueError: node_name이 문자열이 아니거나 비어 있는 경우.
+
+        Example:
+            manager.define_switch_attr("arm_CTRL", "fkik", 0, 10)
+            manager.define_switch_range_node("arm_fkik_SR")
+            manager.build_switch_attr()
+
+            # arm_CTRL.fkik -> arm_fkik_SR.valueX
+            # arm_fkik_SR.outValueX는 0~1 범위의 블렌드값을 출력한다.
+        """
+        method_name = "define_switch_range_node"
         self._check_item(
             item = node_name,
             method_name= method_name,
@@ -4703,10 +4825,42 @@ class fkikManger():
             run_print= True,
             run_raise= True
             )
+
+        
+        if not node_name.strip():
+            raise ValueError(u"> fkikManager.{} : 노드 이름이 비어 있습니다.".format(method_name))
+
         self.work_plan["set_range_node"] = node_name
 
-    def define_blend_target(self ,destination_target, blend_target0 , blend_target1  ):
-        method_name = "define_blend_target"
+    def define_blend_targets(self ,destination_target, blend_target0 , blend_target1  ):
+        """하나의 출력 대상에 대응하는 두 블렌드 입력 오브젝트를 등록한다.
+
+        work_plan["blend_plan"]의 키는 destination_target이며, 값에는 블렌드 노드,
+        두 입력 오브젝트, Constraint 설정, Scale 모드와 생성된 노드 정보가 들어간다.
+        신규 대상은 switch_object_plan을 깊은 복사하여 독립적인 계획을 만든다.
+        이미 등록된 대상은 기존 계획을 재사용하면서 두 입력 오브젝트만 변경한다.
+        이 메서드는 씬에 노드를 생성하거나 기존 연결을 변경하지 않는다.
+
+        Args:
+            destination_target (str): 최종적으로 FK/IK 결과를 전달받을 오브젝트.
+            blend_target0 (str): 스위치 최솟값(정규화 값 0)에 대응하는 입력 오브젝트.
+            blend_target1 (str): 스위치 최댓값(정규화 값 1)에 대응하는 입력 오브젝트.
+
+        Returns:
+            None: 대상별 계획을 저장한다.
+
+        Raises:
+            ValueError: 세 오브젝트의 이름이 문자열이 아니거나 씬에 존재하지 않는 경우.
+
+        Example:
+            manager.define_blend_targets("arm_result_JNT", "arm_fk_JNT", "arm_ik_JNT")
+            manager.define_constraint_blend_node("arm_result_JNT", "arm_weight_BC")
+            manager.define_transform_constraints("arm_result_JNT", set_parentConstraint=True)
+
+            # 같은 대상을 재등록하면 blend_node와 constraint 설정을 유지한다.
+            manager.define_blend_targets("arm_result_JNT", "arm_fk2_JNT", "arm_ik2_JNT")
+        """
+        method_name = "define_blend_targets"
         for object_node , var_name in [(blend_target0 , "blend_target0") , (blend_target1 , "blend_target1") , (destination_target , "destination_target")]:
             self._check_item(
                 item = object_node,
@@ -4719,14 +4873,43 @@ class fkikManger():
                 run_raise= True
 
             )
+        copy_plan = None
+        if not destination_target in self.work_plan["blend_plan"]:
+            copy_plan = self._copy_data(self.switch_object_plan)
+        else:
+            copy_plan = self.work_plan["blend_plan"].get(destination_target)
 
-        copy_plan = self._copy_data(self.switch_object_plan)
+        if copy_plan is None:
+            return
         copy_plan["start_blend_object"] = blend_target0
         copy_plan["end_blend_object"] = blend_target1
         self.work_plan["blend_plan"].update( {destination_target :copy_plan } )
 
-    def define_blend_node_name(self ,destination_target , blend_node_name):
-        method_name= "define_blend_node_name"
+    def define_constraint_blend_node(self ,destination_target , blend_node_name):
+        """출력 대상의 Constraint 가중치에 사용할 blendColors 이름을 지정한다.
+
+        먼저 define_blend_targets()으로 대상의 작업계획을 등록해야 한다.
+        등록한 이름은 blend_plan[destination_target]["blend_node"]에 저장된다.
+        이 노드의 outputR은 첫 번째 입력의 가중치, outputG는 두 번째 입력의
+        가중치에 사용되며, 실제 생성과 연결은 빌드 메서드가 담당한다.
+
+        Args:
+            destination_target (str): 이미 등록된 출력 대상의 Maya 이름.
+            blend_node_name (str): 가중치 제어용 blendColors 노드의 이름.
+                씬에 아직 존재하지 않는 이름도 등록할 수 있다.
+
+        Returns:
+            None: 해당 대상의 blend_node 값을 갱신한다.
+
+        Raises:
+            ValueError: 대상이 존재하지 않거나 등록되지 않았거나, 이름이
+                None 또는 문자열이 아닌 경우.
+
+        Example:
+            manager.define_blend_targets("arm_result_JNT", "arm_fk_JNT", "arm_ik_JNT")
+            manager.define_constraint_blend_node("arm_result_JNT", "arm_weight_BC")
+        """
+        method_name= "define_constraint_blend_node"
         self._check_item(
             item = destination_target,
             method_name=method_name,
@@ -4748,15 +4931,42 @@ class fkikManger():
             run_raise= True
             )
         
-        if not destination_target in self.work_plan("blend_plan"):
+        if not destination_target in self.work_plan.get("blend_plan"):
             raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name ,destination_target))
 
         self.work_plan["blend_plan"][destination_target].update(
             {"blend_node" : blend_node_name}
         )
 
-    def define_blend_connect_scale(self, destination_target , blend_scale_node_name):
-        method_name= "define_blend_connect_scale"
+    def define_scale_blend_node(self, destination_target , blend_scale_node_name):
+        """Scale을 blendColors로 직접 블렌딩하는 작업계획을 설정한다.
+
+        첫 입력의 scaleX/Y/Z는 blendColors의 color2R/G/B에, 두 번째 입력의
+        scaleX/Y/Z는 color1R/G/B에 연결된다. 출력은 결과 대상에 전달된다.
+        work_plan에는 blend_scale_node와 scale_mode="connect"가 저장된다.
+        이 방식을 선택하면 scaleConstaint 플래그는 False로 갱신된다.
+        씬에서 기존 Constraint 제거나 연결 변경은 이 등록 단계에서 하지 않는다.
+
+        Args:
+            destination_target (str): define_blend_targets()으로 등록한 출력 대상.
+            blend_scale_node_name (str): Scale 전용 blendColors 노드의 이름.
+                가중치 제어용 blend_node와 구분되는 이름을 사용한다.
+
+        Returns:
+            None: 대상의 Scale 계획을 갱신한다.
+
+        Raises:
+            ValueError: 대상이 존재하지 않거나 미등록 상태이거나 노드명이
+                None 또는 문자열이 아닌 경우.
+
+        Example:
+            manager.define_scale_blend_node("arm_result_JNT", "arm_scale_BC")
+            manager.build_scale_blend()
+
+            # 블렌드값 0: arm_fk_JNT의 Scale
+            # 블렌드값 1: arm_ik_JNT의 Scale
+        """
+        method_name= "define_scale_blend_node"
         self._check_item(
             item = destination_target,
             method_name=method_name,
@@ -4778,7 +4988,7 @@ class fkikManger():
             run_raise= True
             )
 
-        if not destination_target in self.work_plan("blend_plan"):
+        if not destination_target in self.work_plan.get("blend_plan"):
             raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
         
         
@@ -4786,9 +4996,36 @@ class fkikManger():
             {"blend_scale_node" : blend_scale_node_name,
             "scale_mode" : "connect"}
         )
+        self.work_plan["blend_plan"][destination_target]["blend_constraint"].update(
+            { "scaleConstaint" : False}
+        )
 
-    def define_blend_scaleConstraint(self , destination_target ):
-        method_name= "define_blend_scaleConstraint"
+    def define_scale_constraint(self , destination_target ):
+        """Scale을 scaleConstraint의 두 가중치로 블렌딩하도록 등록한다.
+
+        직접 연결 방식 대신 두 FK/IK 입력을 Scale Constraint의 대상으로 사용한다.
+        해당 계획에서 blend_scale_node는 None, scale_mode는 "constraint",
+        blend_constraint["scaleConstaint"]는 True로 설정한다.
+        가중치는 define_constraint_blend_node()에 등록한 blendColors를 공유한다.
+
+        Args:
+            destination_target (str): 씬에 존재하며 blend_plan에 등록된 출력 대상.
+
+        Returns:
+            None: 해당 대상의 Scale 모드와 플래그를 변경한다.
+
+        Raises:
+            ValueError: destination_target이 올바른 문자열이 아니거나,
+                씬 또는 작업계획에 존재하지 않는 경우.
+
+        Example:
+            manager.define_scale_constraint("arm_result_JNT")
+            manager.build_scale_blend()
+
+            # build_scale_blend()에서 두 입력의 scaleConstraint를 생성한다.
+            # 생성한 Constraint 이름은 scale_constraint_node에 저장된다.
+        """
+        method_name= "define_scale_constraint"
         self._check_item(
             item = destination_target,
             method_name=method_name,
@@ -4799,7 +5036,7 @@ class fkikManger():
             run_print= True,
             run_raise= True
         )
-        if not destination_target in self.work_plan("blend_plan"):
+        if not destination_target in self.work_plan.get("blend_plan"):
             raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
 
 
@@ -4813,8 +5050,40 @@ class fkikManger():
 
 
 
-    def define_blend_basicConstaint(self , destination_target , set_parentConstraint = False , set_pointConstraint = False , set_orientConstraint = False ):
-        method_name= "define_blend_basicConstaint"
+    def define_transform_constraints(self , destination_target , set_parentConstraint = False , set_pointConstraint = False , set_orientConstraint = False ):
+        """출력 대상에 적용할 기본 Constraint 조합을 등록한다.
+
+        Parent는 이동과 회전을 함께 처리하므로 Point 또는 Orient와 동시에 켤 수
+        없다. Point와 Orient는 각각 이동과 회전을 담당하므로 함께 등록할 수 있다.
+        세 플래그는 bool만 허용하며 호출할 때마다 전달된 세 설정을 갱신한다.
+        기존 Scale 관련 설정은 유지된다.
+
+        Args:
+            destination_target (str): 씬에 존재하며 blend_plan에 등록된 출력 대상.
+            set_parentConstraint (bool): ParentConstraint를 사용할지 지정한다.
+            set_pointConstraint (bool): PointConstraint를 사용할지 지정한다.
+            set_orientConstraint (bool): OrientConstraint를 사용할지 지정한다.
+
+        Returns:
+            None: 대상의 blend_constraint 딕셔너리에 세 값을 저장한다.
+
+        Raises:
+            ValueError: 대상 검증에 실패하거나 bool이 아닌 인자를 전달하는 경우,
+                Parent와 Point 또는 Orient를 동시에 활성화한 경우.
+
+        Examples:
+            manager.define_transform_constraints("arm_result_JNT", set_parentConstraint=True)
+
+            manager.define_transform_constraints(
+                "arm_result_JNT",
+                set_pointConstraint=True,
+                set_orientConstraint=True
+            )
+
+        현재 check_blend_plan()는 Parent 또는 Point 중 하나가 True인 계획을
+        요구하므로 Orient만 활성화한 계획이나 모두 False인 계획은 빌드 검증에 실패한다.
+        """
+        method_name= "define_transform_constraints"
         self._check_item(
             item = destination_target,
             method_name=method_name,
@@ -4825,8 +5094,14 @@ class fkikManger():
             run_print= True,
             run_raise= True
         )
-        if not destination_target in self.work_plan("blend_plan"):
+        if not destination_target in self.work_plan.get("blend_plan"):
             raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
+
+        if set_parentConstraint and (set_pointConstraint or set_orientConstraint):
+            raise ValueError(
+                u"> fkikManager.{} : constraint 설정이 서로 충돌합니다."
+                .format(method_name)
+            )
 
         check_task = [
             ( "set_parentConstraint" , set_parentConstraint),
@@ -4850,8 +5125,35 @@ class fkikManger():
         )
 
 
-    def define_vis_blend(self , blend_node  , start_blend_object , end_blend_object):
-        method_name = "define_vis_blend"
+    def define_visibility_blend(self , blend_node  , start_blend_object , end_blend_object):
+        """FK/IK 전환값으로 두 오브젝트의 Visibility를 제어할 계획을 등록한다.
+
+        work_plan["blend_vis"]의 키는 blendColors 노드 이름이며 값에는 해당
+        노드명과 시작/종료 오브젝트가 저장된다. 서로 다른 노드명을 사용하면
+        여러 Visibility 계획을 누적할 수 있다. 동일한 이름을 다시 사용하면
+        그 이름의 계획이 현재 입력 오브젝트들로 교체된다.
+
+        Args:
+            blend_node (str): Visibility 제어용 blendColors의 이름.
+                아직 생성되지 않은 노드 이름을 지정할 수 있다.
+            start_blend_object (str): 정규화 값 0에서 표시할 기존 Maya 오브젝트.
+            end_blend_object (str): 정규화 값 1에서 표시할 기존 Maya 오브젝트.
+
+        Returns:
+            None: Visibility 작업계획을 등록한다.
+
+        Raises:
+            ValueError: 이름 검증에 실패하거나 두 대상이 씬에 존재하지 않는 경우.
+
+        Example:
+            manager.define_visibility_blend("arm_vis_BC", "arm_fk_CTRL_GRP", "arm_ik_CTRL_GRP")
+            manager.build_visibility_blend()
+            manager.connect_switch_to_blends()
+
+            # arm_vis_BC.outputR -> arm_fk_CTRL_GRP.visibility
+            # arm_vis_BC.outputG -> arm_ik_CTRL_GRP.visibility
+        """
+        method_name = "define_visibility_blend"
         self._check_item(
             item = blend_node,
             method_name=method_name,
@@ -4887,13 +5189,38 @@ class fkikManger():
         copy_data["blend_vis_node"] = blend_node
         copy_data["start_blend_object"]=start_blend_object
         copy_data["end_blend_object"]=end_blend_object
+        self.work_plan["blend_vis"].update(
+            {blend_node :  copy_data}
+        )
 
 
 
 
 
-    def check_attr(self , run_print = False):
-        method_name=  "check_attr"
+    def check_switch_plan(self , run_print = False):
+        """FK/IK 스위치 속성과 setRange 생성에 필요한 작업계획을 검사한다.
+
+        object, attr, set_range_node의 문자열 여부와 필수값을 검사하고,
+        object는 씬에 존재하는지도 확인한다. attr과 set_range_node는 빌드에서
+        만들 수 있으므로 존재 여부 검사를 하지 않는다. min과 max는 bool을
+        제외한 숫자이어야 하며 min < max 조건을 충족해야 한다.
+
+        Args:
+            run_print (bool): True이면 수집한 오류 메시지를 출력한다.
+                기본값 False는 출력 없이 검사 결과만 반환한다.
+
+        Returns:
+            str: 오류가 없으면 빈 문자열 "", 있으면 줄바꿈으로 결합된 오류 메시지.
+
+        Example:
+            error = manager.check_switch_plan(run_print=False)
+            if error:
+                raise ValueError(error)
+
+        이 단계는 기존 속성의 타입이나 setRange 노드의 실제 타입은 검사하지 않는다.
+        이러한 씬 상태는 build_switch_attr()에서 별도로 확인한다.
+        """
+        method_name=  "check_switch_plan"
         strings = []
 
         check_nodes = ("object", "attr", "set_range_node")
@@ -4925,8 +5252,111 @@ class fkikManger():
             print(error)
         return error
 
-    def check_objectBlend_data(self , run_print = True):
-        method_name=  "check_objectBlend_data"
+    def check_visibility_plan(self , run_print = True):
+        """등록된 Visibility 블렌드 계획의 입력 오브젝트와 이름을 검사한다.
+
+        각 Visibility 계획에서 blend_vis_node, start_blend_object,
+        end_blend_object를 확인한다. 블렌드 노드는 추후 생성할 수 있으므로
+        이름의 문자열 여부만 검사하고, 시작/종료 오브젝트는 존재 여부도 확인한다.
+        등록된 계획이 비어 있으면 빈 문자열을 반환한다.
+
+        Args:
+            run_print (bool): True이면 수집한 오류를 출력한다. 기본값은 True.
+
+        Returns:
+            str: 검사 오류를 줄바꿈으로 결합한 문자열. 성공하면 빈 문자열 "".
+
+        Example:
+            message = manager.check_visibility_plan(run_print=False)
+            if message:
+                raise ValueError(message)
+
+        현재 구현은 값이 비어 있는 항목을 건너뛰며, 기존 blendColors의 타입과
+        visibility 플러그의 연결 가능 여부는 확인하지 않는다.
+        """
+        method_name = "check_visibility_plan"
+        strings = []
+
+        vis_plan_data = self.work_plan.get("blend_vis")
+
+        for blend_node , data in vis_plan_data.items():
+            if blend_node:
+                blend_vis_node = data.get("blend_vis_node")
+                start_blend_object = data.get("start_blend_object")
+                end_blend_object = data.get("end_blend_object")
+                message = None
+
+                if blend_vis_node:
+                    message = self._check_item(
+                        item = blend_vis_node,
+                        method_name=method_name,
+                        var_string= "blend_vis_node",
+                        check_None= True,
+                        check_exist=False,
+                        check_str=True,
+                        run_print=False,
+                        run_raise=False
+                    )
+                    if message:
+                        strings.append(message)
+                        message = None
+                if start_blend_object:
+                    message = self._check_item(
+                        item = start_blend_object,
+                        method_name=method_name,
+                        var_string= "start_blend_object",
+                        check_None= True,
+                        check_exist=True,
+                        check_str=True,
+                        run_print=False,
+                        run_raise=False
+                    )
+                    if message:
+                        strings.append(message)
+                        message = None
+                if end_blend_object:
+                    message = self._check_item(
+                    item = end_blend_object,
+                    method_name=method_name,
+                    var_string= "end_blend_object",
+                    check_None= True,
+                    check_exist=True,
+                    check_str=True,
+                    run_print=False,
+                    run_raise=False
+                )
+                if message:
+                    strings.append(message)
+                    message = None
+        error = u"\n".join(strings)
+        if run_print and error:
+            print(error)
+        return error                
+
+
+    def check_blend_plan(self , run_print = True):
+        """출력 대상별 FK/IK 블렌드 설정과 기본 Constraint 계획을 검사한다.
+
+        출력 오브젝트와 시작/종료 입력 오브젝트가 씬에 존재하는지 확인한다.
+        blend_node는 생성 예정인 이름이므로 문자열과 None 여부를 검사한다.
+        blend_constraint에서 parentConstraint 또는 pointConstraint 중 하나가
+        True인지 확인한다. 빈 blend_plan은 검사할 항목이 없는 상태로 처리한다.
+
+        Args:
+            run_print (bool): True이면 수집한 오류를 출력한다. 기본값은 True.
+
+        Returns:
+            str: 정상일 때 빈 문자열 "", 오류가 있으면 줄바꿈으로 결합한 메시지.
+
+        Example:
+            message = manager.check_blend_plan(run_print=False)
+            if message:
+                raise ValueError(message)
+
+        Scale 모드, 노드 타입, 실제 연결 상태는 이 검사에서 모두 검증되지 않는다.
+        build_transform_blend()와 build_scale_blend()가 작업 전 이 메서드를 호출한다.
+        """
+        method_name=  "check_blend_plan"
         strings = []
         check_nodes = ("blend_node" , "start_blend_object" ,"end_blend_object" )
         check_constraints = ("parentConstraint" , "pointConstraint" , "orientConstraint" ,"scaleConstaint")
@@ -4957,7 +5387,7 @@ class fkikManger():
                                 method_name= method_name,
                                 var_string= check_key,
                                 check_None = True,
-                                check_exist = True,
+                                check_exist = (check_key != "blend_node"),
                                 check_str= True,
                                 run_print= False,
                                 run_raise= False
@@ -4983,10 +5413,50 @@ class fkikManger():
         return error    
 
 
-    def build_scaleBlend(self):
-        method_name = "build_scaleBlend"  
+    def build_scale_blend(self):
+        """등록된 출력 대상의 Scale 블렌드 네트워크를 생성하거나 연결한다.
+
+        check_blend_plan()를 먼저 실행하며 scale_mode가 connect 또는
+        constraint인 대상만 처리한다. 대상의 scaleX/Y/Z 입력 연결을 해제한
+        뒤 선택한 방식으로 새 연결을 구성한다.
+
+        connect 방식:
+            첫 번째 입력의 Scale을 blendColors.color2R/G/B에 연결한다.
+            두 번째 입력의 Scale을 color1R/G/B에 연결한다.
+            outputR/G/B를 출력 대상의 scaleX/Y/Z에 연결한다.
+            동일 이름의 blendColors가 존재하면 재사용하고, 없으면 생성한다.
+            실제 노드 이름은 blend_plan의 blend_scale_node에 기록한다.
+
+        constraint 방식:
+            두 입력을 대상으로 maintainOffset=True인 scaleConstraint를 생성한다.
+            기존 scale_constraint_node가 같은 대상에 속하며 입력 대상이 일치하면
+            해당 Constraint를 재사용하고 필요한 Scale 출력 연결을 복구한다.
+            가중치용 blend_node의 outputR과 outputG를 두 가중치에 연결한다.
+            실제 노드 이름과 Constraint 이름은 blend_node 및 scale_constraint_node에 기록한다.
+
+        Returns:
+            None: 생성 및 연결 결과는 Maya 씬과 work_plan에 반영된다.
+
+        Raises:
+            ValueError: 작업계획 검증에 실패하거나 재사용할 Scale 노드의 타입이
+                blendColors가 아닌 경우.
+            RuntimeError: 연결 해제나 노드 설정, 연결 중 오류가 발생하는 경우.
+
+        Examples:
+            manager.define_scale_blend_node("arm_result_JNT", "arm_scale_BC")
+            manager.build_scale_blend()
+
+            # 또는 동일 대상에 scaleConstraint 방식 지정
+            manager.define_scale_constraint("arm_result_JNT")
+            manager.build_scale_blend()
+
+        빌드 시 대상의 기존 Scale 입력이 교체될 수 있다. 재사용할 Constraint의
+        타입이나 대상이 계획과 다르면 오류를 발생시킨다. 전체 전환값을 연결하려면 다른 블렌드
+        노드 생성과 build_switch_attr()가 끝난 후 connect_switch_to_blends()를 호출한다.
+        """
+        method_name = "build_scale_blend"  
         errors = [
-            self.check_objectBlend_data()
+            self.check_blend_plan()
         ]
         string = u"\n".join(error for error in errors if error)
         if string:
@@ -5004,11 +5474,35 @@ class fkikManger():
             scale_mode = data.get("scale_mode")
             scale_node = data.get("blend_scale_node")
 
-            if not all(destination_target , start_blend_object , end_blend_object):
+            if not all((destination_target, start_blend_object, end_blend_object)):
                 continue
 
+            if scale_mode not in self.scale_modes:
+                continue
 
-            self._break_connect_node(
+            #12.22 검증 후 수정
+            if scale_mode == "connect" and scale_node and cmds.objExists(scale_node):
+                if not self._exist_node(scale_node, "blendColors"):
+                    raise ValueError(u"> fkikManager.{} : {}는 blendColors 노드여야 합니다.".format(method_name, scale_node))
+
+            #12.22 검증 후 수정
+            # 기존 ScaleConstraint를 재사용할 수 있는지 연결 해제 전에 검사한다.
+            reuse_scale_constraint = False
+            if scale_mode == "constraint" and blend_node:
+                blend_constraint = data.get("scale_constraint_node")
+                if blend_constraint and cmds.objExists(blend_constraint):
+                    if not self._exist_node(blend_constraint, "scaleConstraint"):
+                        raise ValueError(u"> fkikManager.{} : {}는 scaleConstraint 노드여야 합니다.".format(method_name, blend_constraint))
+                    constraint_parent = cmds.listRelatives(blend_constraint, p=True, f=True) or []
+                    destination_paths = cmds.ls(destination_target, long=True, objectsOnly=True) or []
+                    if len(destination_paths) != 1 or constraint_parent != destination_paths:
+                        raise ValueError(u"> fkikManager.{} : {}의 Constraint 대상이 작업계획과 다릅니다.".format(method_name, blend_constraint))
+                    self._get_constraint_weight_connections(blend_constraint, start_blend_object, end_blend_object, method_name)
+                    reuse_scale_constraint = True
+
+            #12.22 검증 후 수정
+            '''
+            break_result = self._break_connect_node(  #12.22 검증 후 수정
                 node = destination_target,
                 method_name= method_name,
                 brk_sources_list = [
@@ -5018,24 +5512,37 @@ class fkikManger():
                 ]
                 
             )
+            if break_result["error"]:  #12.22 검증 후 수정
+                raise RuntimeError(u"\n".join(break_result["error"]))
+            '''
+            # 재사용할 때에는 기존 Constraint 출력 연결을 유지한다.
+            if not reuse_scale_constraint:
+                break_result = self._break_connect_node(
+                    node = destination_target,
+                    method_name= method_name,
+                    brk_sources_list = [(None, "scaleX"), (None, "scaleY"), (None, "scaleZ")]
+                )
+                if break_result["error"]:
+                    raise RuntimeError(u"\n".join(break_result["error"]))
 
             if scale_mode == "connect" and scale_node:
                 cnt_source_data =[
-                    ("{start}.scaleX".format(start_blend_object) , "color2R" ),
-                    ("{start}.scaleY".format(start_blend_object) , "color2G" ),
-                    ("{start}.scaleZ".format(start_blend_object) , "color2B" ),
+                    ("{start}.scaleX".format(start=start_blend_object) , "color2R" ),
+                    ("{start}.scaleY".format(start=start_blend_object) , "color2G" ),
+                    ("{start}.scaleZ".format(start=start_blend_object) , "color2B" ),
 
-                    ("{end}.scaleX".format(end_blend_object) , "color1R" ),
-                    ("{end}.scaleY".format(end_blend_object) , "color1G" ),
-                    ("{end}.scaleZ".format(end_blend_object) , "color1B" )
+                    ("{end}.scaleX".format(end=end_blend_object) , "color1R" ),
+                    ("{end}.scaleY".format(end=end_blend_object) , "color1G" ),
+                    ("{end}.scaleZ".format(end=end_blend_object) , "color1B" )
                 ]
                 cnt_destination_data = [
-                    ("outputR" , "{des}.scaleX" .format(destination_target)),
-                    ("outputG" , "{des}.scaleY" .format(destination_target)),
-                    ("outputB" , "{des}.scaleZ" .format(destination_target))
+                    ("outputR" , "{des}.scaleX" .format(des=destination_target)),
+                    ("outputG" , "{des}.scaleY" .format(des=destination_target)),
+                    ("outputB" , "{des}.scaleZ" .format(des=destination_target))
                 ]
 
-                scale_node , _ = self._create_node(
+                '''
+                scale_node ,  result = self._create_node(
                     names = scale_node,
                     method_name= method_name,
                     node_type= "blendColors",
@@ -5043,52 +5550,301 @@ class fkikManger():
                     cnt_source_list= cnt_source_data,
                     cnt_destination_list= cnt_destination_data
                 )
-
-
-            elif scale_mode == "constraint" and blend_node:
-                blend_constraint = cmds.scaleConstraint(start_blend_object , end_blend_object , destination_target , mo =1)[0]
-                set_value_data = {
-                        "color1G" : {"value" : 1},
-                        "color2R" : {"value" : 1}
-                    }
-
-                cnt_destination_data = [
-                    ("outputG" , "{blend}.{start}W0".format(blend = blend_constraint , start =start_blend_object ) ),
-                    ("outputR" , "{blend}.{end}W1" .format(blend = blend_constraint ,end = end_blend_object) )
+                '''
+                #12.22 검증 후 수정
+                if cmds.objExists(scale_node):
+                    cnt_source_data = [
+                        (source, attr) for source, attr in cnt_source_data
+                        if not cmds.isConnected(source, "{}.{}".format(scale_node, attr), ignoreUnitConversion=True)
                     ]
-
-                if cmds.objExists(blend_node):
-                    self._set_attr_connect_node(
-                        node = blend_node,
+                    scale_node, result = self._set_attr_connect_node(
+                        node = scale_node,
                         method_name= method_name,
-                        cnt_source_list =  cnt_source_data,
+                        set_value_dict= None,
+                        cnt_source_list= cnt_source_data,
                         cnt_destination_list= cnt_destination_data
                     )
                 else:
-                    blend_node , _ = self._create_node(
+                    scale_node, result = self._create_node(
+                        names = scale_node,
+                        method_name= method_name,
+                        node_type= "blendColors",
+                        set_value_dict= None,
+                        cnt_source_list= cnt_source_data,
+                        cnt_destination_list= cnt_destination_data
+                    )
+                if result["error"]:
+                    raise RuntimeError(u"\n".join(result["error"]))
+
+                data["blend_scale_node"] = scale_node
+
+
+
+
+            elif scale_mode == "constraint" and blend_node:
+                #12.22 검증 후 수정
+                # blend_constraint = cmds.scaleConstraint(start_blend_object , end_blend_object , destination_target , mo =1)[0]
+                if not reuse_scale_constraint:
+                    blend_constraint = cmds.scaleConstraint(start_blend_object , end_blend_object , destination_target , mo =1)[0]
+                    data["scale_constraint_node"] = blend_constraint
+                else:
+                    scale_destination_data = []
+                    for axis in "XYZ":
+                        output_attr = "constraintScale{}".format(axis)
+                        destination_attr = "{}.scale{}".format(destination_target, axis)
+                        if not cmds.isConnected("{}.{}".format(blend_constraint, output_attr), destination_attr, ignoreUnitConversion=True):
+                            scale_destination_data.append((output_attr, destination_attr))
+                    if scale_destination_data:
+                        _, result = self._set_attr_connect_node(
+                            node=blend_constraint,
+                            method_name=method_name,
+                            cnt_destination_list=scale_destination_data
+                        )
+                        if result["error"]:
+                            raise RuntimeError(u"\n".join(result["error"]))
+                set_value_data = {
+                        "color1G" : {"value" : 1},
+                        "color2R" : {"value" : 1},
+                        "color1R" : {"value" : 0},  #12.22 검증 후 수정
+                        "color2G" : {"value" : 0}   #12.22 검증 후 수정
+                    }
+
+                '''
+                cnt_destination_data = [
+                    ("outputR" , "{blend}.{start}W0".format(blend = blend_constraint , start =start_blend_object ) ),
+                    ("outputG" , "{blend}.{end}W1" .format(blend = blend_constraint ,end = end_blend_object) )
+                    ]
+                '''
+                #12.22 검증 후 수정
+                cnt_destination_data = self._get_constraint_weight_connections(
+                    blend_constraint, start_blend_object, end_blend_object, method_name
+                )
+
+                if cmds.objExists(blend_node):
+                    blend_node, result = self._set_attr_connect_node(  #12.22 검증 후 수정
+                        node = blend_node,
+                        method_name= method_name,
+                        set_value_dict= set_value_data,
+                        cnt_destination_list= cnt_destination_data,
+                        cnt_source_list= None
+
+                    )
+                else:
+                    blend_node , result = self._create_node(  #12.22 검증 후 수정
                         names = blend_node,
+                        node_type= "blendColors",
                         method_name= method_name,
                         set_value_dict= set_value_data,
                         cnt_destination_list= cnt_destination_data,
                         cnt_source_list= None
                     )
+                if result["error"]:  #12.22 검증 후 수정
+                    raise RuntimeError(u"\n".join(result["error"]))
+                data["blend_node"] = blend_node  #12.22 검증 후 수정
                 self.work_plan["blend_plan"][destination_target]["scale_constraint_node"] = blend_constraint
                 
 
 
+    def build_visibility_blend(self):
+        """Visibility 블렌드 계획에 따라 blendColors와 표시 연결을 구성한다.
 
-                
+        등록된 두 오브젝트의 visibility에 blendColors의 출력을 연결한다.
+        color1의 R/G 값을 0/1로, color2의 R/G 값을 1/0으로 설정하므로
+        blender=0에서는 첫 번째 오브젝트가, blender=1에서는 두 번째 오브젝트가
+        표시된다. 중간값에서는 양쪽 출력이 0과 1 사이의 값을 갖는다.
+        기존 이름의 노드가 존재하면 설정 및 연결에 재사용하고, 없으면 생성한다.
 
+        Returns:
+            None: Maya 씬을 편집하고 실제 노드명을 blend_vis_node에 기록한다.
 
+        Raises:
+            ValueError: Visibility 계획 검사에서 오류를 발견한 경우.
+            RuntimeError: 노드 생성, 속성 설정 또는 연결 처리 중 오류가 발생한 경우.
 
+        Example:
+            manager.define_visibility_blend("arm_vis_BC", "arm_fk_CTRL_GRP", "arm_ik_CTRL_GRP")
+            manager.build_visibility_blend()
 
+            # arm_vis_BC.outputR -> arm_fk_CTRL_GRP.visibility
+            # arm_vis_BC.outputG -> arm_ik_CTRL_GRP.visibility
 
-
-
-    def build_objectBlend(self):
-        method_name = "build_objectBlend"    
+        스위치 속성의 값과 blender를 실제로 연결하는 작업은
+        connect_switch_to_blends()에서 수행한다. 기존 Visibility 입력은 교체될 수 있다.
+        """
+        method_name = "build_visibility_blend"
+        
         errors = [
-            self.check_objectBlend_data()
+                    self.check_visibility_plan()
+        ]
+        string = u"\n".join(error for error in errors if error)
+        if string:
+            raise ValueError(string)      
+
+        blend_vis_data = self.work_plan.get("blend_vis")
+        if blend_vis_data is None:
+            raise ValueError(u"> fkikManager.{} : blend_vis에 작업계획이 없습니다.".format(method_name))
+
+        for blend_node , data in blend_vis_data.items():
+            start_vis_object = data.get("start_blend_object")
+            end_vis_object = data.get("end_blend_object")
+            blend_node = data.get("blend_vis_node")
+
+            if not all((blend_node , start_vis_object , end_vis_object)):
+                continue
+
+            set_value_data = {
+                "color1G" : {"value" : 1},
+                "color2R" : {"value" : 1},
+                "color1R" : {"value" : 0},  #12.22 검증 후 수정
+                "color2G" : {"value" : 0}   #12.22 검증 후 수정
+            }
+            cnt_destination_data = [
+                ("outputR" , "{start}.visibility" .format(start = start_vis_object) ),
+                ("outputG" , "{end}.visibility" .format(end = end_vis_object))
+            ]
+
+            if cmds.objExists(blend_node):
+                blend_node, result = self._set_attr_connect_node(  #12.22 검증 후 수정
+                    node= blend_node,
+                    method_name= method_name,
+                    set_value_dict= set_value_data,
+                    cnt_destination_list=cnt_destination_data
+                )
+            else:
+                blend_node , result = self._create_node(  #12.22 검증 후 수정
+                    names= blend_node,
+                    node_type= "blendColors",
+                    method_name= method_name,
+                    set_value_dict= set_value_data,
+                    cnt_destination_list= cnt_destination_data,
+                    cnt_source_list= None
+                )
+            if result["error"]:  #12.22 검증 후 수정
+                raise RuntimeError(u"\n".join(result["error"]))
+            data["blend_vis_node"] = blend_node  #12.22 검증 후 수정
+
+    def connect_switch_to_blends(self):
+        """스위치 setRange 출력값을 등록된 블렌드 노드들의 blender에 연결한다.
+
+        blend_plan에서 blend_node와 blend_scale_node를, blend_vis에서
+        blend_vis_node를 모은다. 씬에 존재하는 노드마다 blender의 기존 입력
+        연결을 해제하고 work_plan["set_range_node"].outValueX를 연결한다.
+        등록됐지만 씬에 존재하지 않는 블렌드 노드는 건너뛴다.
+
+        Returns:
+            None: 등록된 블렌드 노드들의 입력 연결을 갱신한다.
+
+        Raises:
+            ValueError: 스위치 계획이 유효하지 않거나 setRange 노드가 존재하지 않는 경우.
+            RuntimeError: 기존 연결 해제 또는 새 입력 연결에 실패한 경우.
+
+        Example:
+            manager.build_switch_attr()
+            manager.build_transform_blend()
+            manager.build_scale_blend()
+            manager.build_visibility_blend()
+            manager.connect_switch_to_blends()
+
+            # arm_fkik_SR.outValueX -> arm_weight_BC.blender
+            # arm_fkik_SR.outValueX -> arm_scale_BC.blender
+            # arm_fkik_SR.outValueX -> arm_vis_BC.blender
+
+        각 블렌드 노드와 setRange가 씬에 만들어진 뒤 호출해야 한다.
+        기존 blender 연결을 교체하므로 다른 드라이버가 연결되어 있다면 영향을 받는다.
+        """
+        method_name = "connect_switch_to_blends"
+        errors =[
+            self.check_switch_plan()
+        ]
+        string = u"\n".join(error for error in errors if error)
+        if string:
+            raise ValueError(string)
+
+        same_nodes = []
+        setRange_node = self.work_plan.get("set_range_node")
+        if not cmds.objExists(setRange_node):
+            raise ValueError(u"> fkikManager.{} : set_range_node 가 존재하지않습니다.".format(method_name))
+
+        blend_plan_data = self.work_plan.get("blend_plan")
+        blend_vis_data = self.work_plan.get("blend_vis")
+        nodes = []
+
+        blend_plan_nodes =list(set([data.get("blend_node")  for  _, data in blend_plan_data.items() if data.get("blend_node")]))
+        blend_scale_nodes =list(set([data.get("blend_scale_node")  for  _, data in blend_plan_data.items() if data.get("blend_scale_node")]))
+        blend_vis_nodes = list(set([data.get("blend_vis_node") for _ , data in blend_vis_data.items() if data.get("blend_vis_node")]))
+        nodes += blend_plan_nodes
+        nodes += blend_vis_nodes
+        nodes += blend_scale_nodes
+        
+        for node in nodes:
+            if not cmds.objExists(node):
+                continue
+
+            break_result = self._break_connect_node(  #12.22 검증 후 수정
+                node = node,
+                method_name= method_name,
+                brk_sources_list=[
+                    (None , "blender")
+                ]
+            )
+            if break_result["error"]:  #12.22 검증 후 수정
+                raise RuntimeError(u"\n".join(break_result["error"]))
+
+            _, result = self._set_attr_connect_node(  #12.22 검증 후 수정
+                node=node,
+                method_name=method_name,
+                cnt_source_list=[
+                    ("{sr}.outValueX".format(sr =setRange_node ), "blender")
+                ]
+            )
+            if result["error"]:  #12.22 검증 후 수정
+                raise RuntimeError(u"\n".join(result["error"]))
+
+
+
+
+    def build_transform_blend(self):
+        """FK/IK 입력 오브젝트를 Constraint와 blendColors로 블렌딩한다.
+
+        각 출력 대상의 blend_constraint 설정을 읽어 Parent 또는 Point를 생성한다.
+        Parent가 꺼져 있고 Orient가 켜져 있으면 별도의 OrientConstraint도 생성한다.
+        Constraint는 maintainOffset=True로 생성된다. 가중치용 blendColors는
+        기존 이름의 노드를 재사용하거나 신규 생성한다.
+
+        blender가 0일 때 outputR=1, outputG=0이며, blender가 1일 때는
+        outputR=0, outputG=1이 된다. outputR은 첫 번째 입력의 가중치(W0),
+        outputG는 두 번째 입력의 가중치(W1)에 연결한다. Point와 Orient를
+        함께 사용할 때도 같은 blendColors에서 각 Constraint의 가중치를 공급한다.
+
+        Returns:
+            None: Maya 씬에 생성한 노드 정보를 작업계획에 기록한다.
+                constraint_node에는 Parent 또는 Point의 이름을,
+                orient_constraint_node에는 생성한 Orient의 이름을 기록한다.
+
+        Raises:
+            ValueError: 대상별 작업계획이나 노드 검증에 실패한 경우.
+            RuntimeError: Constraint 생성 또는 가중치 연결에 실패한 경우.
+
+        Examples:
+            manager.define_transform_constraints("arm_result_JNT", set_parentConstraint=True)
+            manager.build_transform_blend()
+
+            # 또는 Point와 Orient를 함께 사용할 수 있다.
+            manager.define_transform_constraints(
+                "arm_result_JNT",
+                set_pointConstraint=True,
+                set_orientConstraint=True
+            )
+            manager.build_transform_blend()
+
+        현재 검증은 Parent 또는 Point가 활성화된 계획을 요구한다. 이 메서드는
+        Constraint를 새로 생성하므로 기존 리그를 재빌드하는 경우에는 기존
+        Constraint와 연결 상태를 확인해야 한다. 최종 스위치 연결은
+        connect_switch_to_blends()에서 수행한다.
+        """
+        method_name = "build_transform_blend"    
+        errors = [
+            self.check_blend_plan()
         ]
         string = u"\n".join(error for error in errors if error)
         if string:
@@ -5105,70 +5861,142 @@ class fkikManger():
             
             parent_check = data["blend_constraint"].get("parentConstraint")
             point_check = data["blend_constraint"].get("pointConstraint")
+            orient_check = data["blend_constraint"].get("orientConstraint")
 
             start_blend_object = data.get("start_blend_object")
             end_blend_object = data.get("end_blend_object")
             blend_node = data.get( "blend_node")
             blend_constraint = None
+            blend_orient_constraint = None
             
 
-            if all(destination_target , start_blend_object , end_blend_object):
+            if all((destination_target , start_blend_object , end_blend_object)):
                 if parent_check:
                     blend_constraint = cmds.parentConstraint(start_blend_object ,end_blend_object, destination_target , mo =1)[0]
-                if blend_constraint is None and point_check:
-                    blend_constraint = cmds.pointConstraint(start_blend_object ,end_blend_object, destination_target , mo =1)[0]
+                if point_check:
+                    if not parent_check:  #12.22 검증 후 수정
+                        blend_constraint = cmds.pointConstraint(start_blend_object ,end_blend_object, destination_target , mo =1)[0]
+                if orient_check:
+                    if not parent_check:  #12.22 검증 후 수정
+                        blend_orient_constraint = cmds.orientConstraint(start_blend_object ,end_blend_object, destination_target , mo =1)[0]
 
             
             if blend_node:
+                '''
                 cnt_destination_data = [
                         ("outputG" , "{blend}.{start}W0".format(blend = blend_constraint , start =start_blend_object ) ),
                         ("outputR" , "{blend}.{end}W1" .format(blend = blend_constraint ,end = end_blend_object) )
                 ]
+                '''
+                #12.22 검증 후 수정
+                '''
+                cnt_destination_data = [
+                        ("outputR" , "{blend}.{start}W0".format(blend = blend_constraint , start =start_blend_object ) ),
+                        ("outputG" , "{blend}.{end}W1" .format(blend = blend_constraint ,end = end_blend_object) )
+                ]
+                '''
+                #12.22 검증 후 수정
+                cnt_destination_data = self._get_constraint_weight_connections(
+                    blend_constraint, start_blend_object, end_blend_object, method_name
+                )
                 set_value_data = {
                         "color1G" : {"value" : 1},
-                        "color2R" : {"value" : 1}
+                        "color2R" : {"value" : 1},
+                        "color1R" : {"value" : 0},  #12.22 검증 후 수정
+                        "color2G" : {"value" : 0}   #12.22 검증 후 수정
                     }
 
 
                 if cmds.objExists(blend_node):
-                    self._set_attr_connect_node(
-                        names= blend_node,
+                    blend_node, result = self._set_attr_connect_node(  #12.22 검증 후 수정
+                        node= blend_node,
                         method_name= method_name,
                         set_value_dict= set_value_data,
                         cnt_destination_list=cnt_destination_data
                     )
                 else:
-                    blend_node, _ = self._create_node(
+                    blend_node, result = self._create_node(  #12.22 검증 후 수정
                         names= blend_node,
                         node_type= "blendColors",
                         method_name= method_name,
                         set_value_dict= set_value_data,
                         cnt_destination_list=cnt_destination_data
                     )
+                if result["error"]:  #12.22 검증 후 수정
+                    raise RuntimeError(u"\n".join(result["error"]))
+                data["blend_node"] = blend_node  #12.22 검증 후 수정
+
+                '''
+                if orient_check:
+                    self._set_attr_connect_node(
+                        node = blend_orient_constraint,
+                        method_name= method_name,
+                        set_value_dict= set_value_data,
+                        cnt_destination_list=cnt_destination_data
+                    )
+                    self.work_plan["blend_plan"][destination_target]["orient_constraint_node"] = blend_orient_constraint
+                '''
+                #12.22 검증 후 수정
+                if blend_orient_constraint:
+                    '''
+                    cnt_orient_data = [
+                        ("outputR" , "{blend}.{start}W0".format(blend = blend_orient_constraint , start = start_blend_object)),
+                        ("outputG" , "{blend}.{end}W1".format(blend = blend_orient_constraint , end = end_blend_object))
+                    ]
+                    '''
+                    #12.22 검증 후 수정
+                    cnt_orient_data = self._get_constraint_weight_connections(
+                        blend_orient_constraint, start_blend_object, end_blend_object, method_name
+                    )
+                    _, result = self._set_attr_connect_node(
+                        node = blend_node,
+                        method_name= method_name,
+                        cnt_destination_list=cnt_orient_data
+                    )
+                    if result["error"]:
+                        raise RuntimeError(u"\n".join(result["error"]))
+                    self.work_plan["blend_plan"][destination_target]["orient_constraint_node"] = blend_orient_constraint
 
                 self.work_plan["blend_plan"][destination_target]["constraint_node"] = blend_constraint
                 
-            
-            
 
+    def build_switch_attr(self):
+        """FK/IK 스위치 속성을 생성하고 입력값을 0~1로 변환하는 setRange를 구성한다.
 
+        define_switch_attr()와 define_switch_range_node()에서 저장한
+        object, attr, min, max, set_range_node를 사용한다.
+        스위치 속성이 없으면 keyable double 속성을 생성한다. 이미 있으면
+        타입, 최소 제한 및 최대 제한을 검사한다. 기존 속성이 double이면 범위만
+        갱신하여 속성의 값과 기존 연결, 키프레임을 유지한다. 타입이 다르면 기존
+        속성을 보존하고 ValueError를 발생시킨다.
 
-                
+        setRange.oldMinX/oldMaxX에는 스위치 입력 범위를 설정하고,
+        minX/maxX에는 0/1을 설정한다. 스위치 속성을 setRange.valueX에 연결하며,
+        동일 연결이 이미 있다면 생략한다. 기존 setRange 노드는 재사용한다.
 
-        
+        Returns:
+            None: 실제 setRange 노드 이름을 work_plan["set_range_node"]에 저장한다.
 
+        Raises:
+            ValueError: 스위치 계획이 유효하지 않거나 기존 노드가 setRange 타입이 아닌 경우.
+            RuntimeError: 속성 생성, 값 설정 또는 연결 중 Maya 오류가 발생한 경우.
 
+        Example:
+            manager.define_switch_attr("arm_CTRL", "fkik", 0, 10)
+            manager.define_switch_range_node("arm_fkik_SR")
+            manager.build_switch_attr()
 
+            # arm_CTRL.fkik=0  -> arm_fkik_SR.outValueX=0
+            # arm_CTRL.fkik=5  -> arm_fkik_SR.outValueX=0.5
+            # arm_CTRL.fkik=10 -> arm_fkik_SR.outValueX=1
 
-
-
-    
-        
-
-    def bulid_attr(self):
-        method_name = "bulid_attr"
+        주의:
+            범위 변경 후 기존 키프레임은 유지된다. 범위가 바뀌면 setRange의 변환 결과도 바뀐다.
+            모든 블렌드 노드의 blender와 연결할 때는 connect_switch_to_blends()를 사용한다.
+        """
+        method_name = "build_switch_attr"
         errors = [
-            self.check_attr()
+            self.check_switch_plan()
         ]
         string = u"\n".join(error for error in errors if error)
         if string:
@@ -5207,8 +6035,21 @@ class fkikManger():
             check_type =  attr_type == "double"
 
             check_all = all((has_max,has_min, check_max, check_min , check_type))
+            '''
             if not check_all:
                 cmds.deleteAttr(object_attr)
+                self._set_custom_attr(
+                    item = switch_objects,
+                    attr_name= attr,
+                    method_name= method_name,
+                    min = min_value,
+                    max = max_value
+                )
+            '''
+            #12.22 검증 후 수정
+            if not check_type:
+                raise ValueError(u"> fkikManager.{} : {}는 double 속성이어야 합니다. 기존 속성을 유지합니다.".format(method_name, object_attr))
+            if not check_all:
                 self._set_custom_attr(
                     item = switch_objects,
                     attr_name= attr,
@@ -5248,33 +6089,78 @@ class fkikManger():
         self.work_plan["set_range_node"] = setRange
 
             
-
-        
-
-
-
-        
-        
-
-
-
-
-            
-
-
-        
-
-
-
-
-
-
-
-
-
     #-------------------------------------helper
 
+    #12.22 검증 후 수정
+    def _get_constraint_weight_connections(self, constraint_node, start_blend_object, end_blend_object, method_name):
+        """Constraint의 실제 가중치 속성을 조회하여 블렌드 연결 계획을 반환한다.
+
+        targetList와 weightAliasList의 대응 순서를 이용한다. 대상의 전체 DAG
+        경로를 비교하여 이름에 namespace가 있거나 짧은 이름이 중복되어도
+        올바른 가중치 속성을 선택한다.
+
+        Args:
+            constraint_node (str): Parent, Point, Orient 또는 ScaleConstraint 이름.
+            start_blend_object (str): 블렌드값 0에 대응하는 입력 대상.
+            end_blend_object (str): 블렌드값 1에 대응하는 입력 대상.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+
+        Returns:
+            list: [("outputR", 첫 번째 대상의 가중치 플러그),
+                   ("outputG", 두 번째 대상의 가중치 플러그)].
+
+        Raises:
+            ValueError: Constraint 타입이나 두 대상이 작업계획과 일치하지 않는 경우.
+
+        Example:
+            cnt_data = self._get_constraint_weight_connections(
+                "arm_parentConstraint1", "|FK|arm_JNT", "|IK|arm_JNT", "build_transform_blend"
+            )
+        """
+        constraint_commands = {
+            "parentConstraint": cmds.parentConstraint,
+            "pointConstraint": cmds.pointConstraint,
+            "orientConstraint": cmds.orientConstraint,
+            "scaleConstraint": cmds.scaleConstraint
+        }
+        constraint_command = constraint_commands.get(cmds.nodeType(constraint_node))
+        if constraint_command is None:
+            raise ValueError(u"> fkikManager.{} : {}는 지원되는 Constraint 타입이 아닙니다.".format(method_name, constraint_node))
+
+        target_list = constraint_command(constraint_node, q=True, targetList=True) or []
+        weight_aliases = constraint_command(constraint_node, q=True, weightAliasList=True) or []
+        target_paths = [cmds.ls(target, long=True, objectsOnly=True) or [] for target in target_list]
+        start_paths = cmds.ls(start_blend_object, long=True, objectsOnly=True) or []
+        end_paths = cmds.ls(end_blend_object, long=True, objectsOnly=True) or []
+
+        if len(target_list) != 2 or len(weight_aliases) != 2 or len(start_paths) != 1 or len(end_paths) != 1:
+            raise ValueError(u"> fkikManager.{} : {}의 두 Constraint 대상을 확인할 수 없습니다.".format(method_name, constraint_node))
+        if start_paths == end_paths or start_paths not in target_paths or end_paths not in target_paths:
+            raise ValueError(u"> fkikManager.{} : {}의 입력 대상이 작업계획과 다릅니다.".format(method_name, constraint_node))
+
+        start_alias = weight_aliases[target_paths.index(start_paths)]
+        end_alias = weight_aliases[target_paths.index(end_paths)]
+        return [
+            ("outputR", "{}.{}".format(constraint_node, start_alias)),
+            ("outputG", "{}.{}".format(constraint_node, end_alias))
+        ]
+
     def _exist_node(self, item, node_type=None):
+        """Maya 씬에서 지정한 이름이 존재하는지, 필요하면 노드 타입도 확인한다.
+
+        Args:
+            item (str): 검사할 Maya 노드의 이름.
+            node_type (str or None): 예상하는 노드 타입. 문자열을 지정하면
+                실제 타입과 정확하게 일치하는지 확인한다. None이면 존재 여부만 검사한다.
+
+        Returns:
+            bool: 노드가 존재하고 지정된 타입 조건을 충족하면 True, 아니면 False.
+
+        Examples:
+            self._exist_node("arm_weight_BC")
+            self._exist_node("arm_weight_BC", "blendColors")
+            self._exist_node("arm_fkik_SR", "setRange")
+        """
         exist = cmds.objExists(item)
         if exist and isinstance(node_type, self.string_type):
             return cmds.nodeType(item) == node_type
@@ -5491,6 +6377,36 @@ class fkikManger():
         Raises:
             ValueError: node가 씬에 있는 노드 하나를 가리키지 않을 때.
             TypeError: 속성 설정 계획이 딕셔너리가 아니거나 연결 계획이 목록이 아닐 때.
+
+        Examples:
+            # 기존 blendColors에 값, 입력 및 출력 연결을 한 번에 설정한다.
+            node, result = self._set_attr_connect_node(
+                node="arm_weight_BC",
+                method_name="build_transform_blend",
+                set_value_dict={
+                    "color1R": {"value": 0},
+                    "color1G": {"value": 1},
+                    "color2R": {"value": 1},
+                    "color2G": {"value": 0}
+                },
+                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")],
+                cnt_destination_list=[("outputR", "arm_fk_CTRL_GRP.visibility"),
+                                      ("outputG", "arm_ik_CTRL_GRP.visibility")]
+            )
+
+            if result["error"]:
+                raise RuntimeError(u"\\n".join(result["error"]))
+
+            # 값 설정 없이 연결만 작업할 수도 있다.
+            node, result = self._set_attr_connect_node(
+                "arm_weight_BC", "build", set_value_dict=None,
+                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")]
+            )
+
+        result["set_attr"]는 전체 플러그별 설정값을, result["sources"]와
+        result["destinations"]는 입력과 출력의 성공한 연결 정보를 기록한다.
+        실패한 항목은 result["error"]에서 확인한다. 각 선택 인자가 None이면
+        그 작업을 생략하며, 이미 성공한 작업은 이후 오류가 나도 되돌리지 않는다.
         """
         if not isinstance(node, self.string_type) or not node.strip() or "." in node:
             raise ValueError( u"> fkikManger.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
@@ -5590,6 +6506,26 @@ class fkikManger():
             ValueError: 요청한 이름이나 타입이 비었거나 Maya가 타입을 인식하지 못할 때.
             TypeError: 속성 설정 계획 또는 연결 계획의 자료형이 잘못됐을 때.
             RuntimeError: Maya에서 노드를 생성할 수 없을 때.
+
+        Example:
+            node, result = self._create_node(
+                names="arm_weight_BC",
+                node_type="blendColors",
+                method_name="build_transform_blend",
+                set_value_dict={
+                    "color1R": {"value": 0}, "color1G": {"value": 1},
+                    "color2R": {"value": 1}, "color2G": {"value": 0}
+                },
+                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")],
+                cnt_destination_list=[("outputR", "arm_fk_CTRL_GRP.visibility"),
+                                      ("outputG", "arm_ik_CTRL_GRP.visibility")]
+            )
+            if result["error"]:
+                raise RuntimeError(u"\\n".join(result["error"]))
+
+        노드 생성만 필요하면 세 선택 인자를 생략하거나 None으로 전달한다.
+        이름이 이미 존재하더라도 새 노드를 생성하는 명령이므로 기존 노드를
+        재사용하려면 _set_attr_connect_node()를 사용한다.
         """
         for arg_name, arg_value in (("names", names), ("node_type", node_type)):
             if not isinstance(arg_value, self.string_type) or not arg_value.strip():
@@ -5615,6 +6551,32 @@ class fkikManger():
         )
 
     def _validate_attr_connect_options(self, method_name, set_value_dict, cnt_source_list, cnt_destination_list):
+        """노드의 속성 설정 및 입출력 연결 계획의 최상위 자료형을 검사한다.
+
+        _create_node()는 Maya 노드를 생성하기 전에 호출하고,
+        _set_attr_connect_node()도 씬을 편집하기 전에 호출한다.
+        이 메서드는 계획의 컨테이너 타입만 검사한다. 개별 속성이나 연결 쌍의
+        내용 검증은 실제 처리 메서드에서 수행한다.
+
+        Args:
+            method_name (str): 오류 메시지에 표시할 호출자 이름.
+            set_value_dict (dict or None): 설정할 속성값의 딕셔너리.
+            cnt_source_list (list or None): (외부 출력 플러그, 현재 노드 입력 속성) 목록.
+            cnt_destination_list (list or None): (현재 노드 출력 속성, 외부 입력 플러그) 목록.
+
+        Returns:
+            None: 입력 자료형이 모두 허용되는 경우.
+
+        Raises:
+            TypeError: None이 아닌 입력을 지정된 컨테이너 타입으로 받지 않은 경우.
+
+        Examples:
+            self._validate_attr_connect_options(
+                "build", {"color1G": {"value": 1}}, None,
+                [("outputG", "arm_ik_CTRL_GRP.visibility")]
+            )
+            self._validate_attr_connect_options("build", None, None, None)
+        """
         validation_data = (
             ("set_value_dict", set_value_dict, dict),
             ("cnt_source_list", cnt_source_list, list),
@@ -5629,7 +6591,8 @@ class fkikManger():
 
         새 속성은 키프레임을 줄 수 있는 ``double``로 생성한다. 기존 속성은
         최소·최대 제한만 변경한다. 이 메서드는 씬을 편집하고, 계획 저장은
-        이 메서드를 부른 ``add_*()`` 쪽에서 한다.
+        호출하는 쪽에서 별도로 수행한다. fkikManager에서는 build_switch_attr()가
+        등록된 스위치 설정을 실제 속성으로 만들 때 이 메서드를 사용한다.
 
         Args:
             item (str): 속성을 소유할 기존 Maya 노드 이름.
@@ -5643,6 +6606,13 @@ class fkikManger():
 
         Raises:
             ValueError: 대상이나 제한값이 잘못되었거나 최소값이 최대값보다 큰 경우.
+
+        Examples:
+            self._set_custom_attr("arm_CTRL", "fkik", "build_switch_attr", 0, 10)
+            self._set_custom_attr("arm_CTRL", "offset", "build", None, None)
+
+        첫 번째 예제는 0~10 범위의 double 속성을 만들거나 기존 제한을 갱신한다.
+        두 번째 예제는 최소·최대 제한을 사용하지 않는 속성을 구성한다.
         """
 
         self._exist_object_raise(item , method_name)
@@ -5693,6 +6663,12 @@ class fkikManger():
 
         Returns:
             object: 원본과 별도로 수정할 수 있는 깊은 복사본.
+
+        Example:
+            plan = self._copy_data(self.switch_object_plan)
+            plan["blend_constraint"]["parentConstraint"] = True
+
+            # 기본 계획의 parentConstraint 값은 False로 유지된다.
         """
         return copy.deepcopy(data)
 
@@ -5711,6 +6687,11 @@ class fkikManger():
 
         Raises:
             ValueError: 값이 int 또는 float가 아니거나 bool인 경우.
+
+        Examples:
+            self._float_raise(0, "define_switch_attr")
+            self._float_raise(2.5, "define_switch_attr")
+            self._float_raise(True, "define_switch_attr")  # ValueError
         """
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(u"> fkikManger.{} : value 는 int , float 만 입력됩니다.".format(method_name))
@@ -5729,6 +6710,11 @@ class fkikManger():
 
         Raises:
             ValueError: 값이 bool 타입이 아닌 경우.
+
+        Examples:
+            self._bool_raise(True, "define_transform_constraints")
+            self._bool_raise(False, "define_transform_constraints")
+            self._bool_raise(1, "define_transform_constraints")  # ValueError
         """
 
         if not isinstance(names , bool):
@@ -5758,8 +6744,27 @@ class fkikManger():
         Raises:
             ValueError: 검사에 실패했고 ``run_raise``가 True인 경우.
 
-        Example:
-            >>> message = manager._check_item(None, 'check_switch_control', 'switch_control.object', run_print=False)
+        Examples:
+            # 이미 존재해야 하는 대상 검증. 오류 문자열만 반환한다.
+            message = self._check_item(
+                "arm_CTRL", "check_switch_plan", "object",
+                run_print=False, run_raise=False
+            )
+
+            # 추후 생성할 노드 이름 검증. 잘못된 입력은 예외를 낸다.
+            self._check_item(
+                "arm_fkik_SR", "define_switch_range_node", "node_name",
+                check_exist=False, run_raise=True
+            )
+
+            # None을 검사하여 오류 메시지를 얻는다.
+            message = self._check_item(
+                None, "check_switch_plan", "object", run_print=False
+            )
+
+        check_None=False이어도 문자열 또는 존재 검사가 활성화되어 있으면
+        None은 해당 검사에서 실패한다. 문자열 검사는 타입만 확인하므로
+        빈 문자열이나 공백에 대한 검사는 필요한 호출부에서 수행한다.
         """
         print_string = ""
 
@@ -5797,6 +6802,12 @@ class fkikManger():
 
         Raises:
             ValueError: 켜져 있는 검사 조건을 만족하지 못한 경우.
+
+        Examples:
+            self._exist_object_raise("arm_CTRL", "build_switch_attr")
+            self._exist_object_raise("fkik", "build_switch_attr", False, True)
+
+        두 번째 예제의 "fkik"은 생성 예정 속성명이며 문자열 타입만 검사한다.
         """
 
         if check_str:
@@ -5819,8 +6830,10 @@ class fkikManger():
         Returns:
             bool: 노드 타입에 ``dagNode``가 포함되어 있으면 True.
 
-        Example:
-            >>> is_joint_in_hierarchy = manager.is_dag('elbow_JNT')
+        Examples:
+            manager.is_dag("arm_result_JNT")  # 존재하는 joint이면 True
+            manager.is_dag("arm_CTRL")       # 존재하는 transform이면 True
+            manager.is_dag("arm_weight_BC")  # blendColors이면 False
         """
         if not cmds.objExists(node_name):
             print("Warning: '{}' 오브젝트가 존재하지 않습니다.".format(node_name))
@@ -5830,4 +6843,299 @@ class fkikManger():
 
         return "dagNode" in inherited_types
 
-    
+
+class followManager():
+    def __init__(self):
+        pass
+
+
+
+class chainConnectManager():
+    def __init__(self):
+        try:
+            self.string_type = basestring
+        except NameError:
+            self.string_type = str
+
+        self.connect_plans = {}
+        self.section_part ={
+            "destination_object" : None
+        }
+
+    def define_part(self ,destination_object):
+        method_name = "define_part"
+
+        self._check_item(
+            item= destination_object,
+            method_name= method_name,
+            var_string= "destination_object",
+            check_exist=True,
+            check_str= True,
+            check_None= True,
+            run_print= True,
+            run_raise= True
+        )
+
+        if destination_object in self.connect_plans:
+            return
+
+        data = self._copy_data(self.section_part)
+        data["destination_object" ] = destination_object
+        self.connect_plans.update({destination_object :data })
+
+    def add_part_key(self , destination_object , key_name , value_name = None):
+        method_name = "add_part_key"
+        self._check_key_dict(destination_object , self.connect_plans ,  method_name , True)
+        self._check_item(
+            item= key_name,
+            method_name=  method_name,
+            var_string= "key_name",
+            check_exist=False,
+            check_str= True,
+            check_None= True,
+            run_print= True,
+            run_raise= True
+        )
+
+        if value_name is not None:
+            self._check_item(
+                item= value_name,
+                method_name=  method_name,
+                var_string= "key_name",
+                check_exist=True,
+                check_str= True,
+                check_None= True,
+                run_print= True,
+                run_raise= True
+            )
+
+        self.connect_plans[destination_object].update(
+            {key_name : value_name}
+        )
+
+
+    def check_plan(self , run_print = True):
+        '''
+        destination_object | fkik          | bend
+        -------------------+---------------+----------------
+        detail_shoulder1   | fkik_shoulder | bend_shoulder1
+        detail_shoulder2   | None          | bend_shoulder2
+        detail_elbow1      | fkik_elbow    | bend_elbow1
+        detail_wrist       | fkik_wrist    | None
+        
+        '''
+        method_name = "check_plan"
+
+        
+
+        columns = ["destination_object"] #열 방향 ↓
+        rows = [] #행 방향 →
+        widths = [] # 글자길이 계산
+
+        #columns
+        for data in self.connect_plans.values():
+            for key in data:
+                if key not in columns:
+                    columns.append(key)
+
+        #row
+        for data in self.connect_plans.values():
+            row = [str(data.get(key)) for key in columns]
+            rows.append(row)
+        
+        for i, column in enumerate(columns):
+            width = max([len(column)] + [len(row[i]) for row in rows])
+
+        
+
+
+
+
+
+    def _check_key_dict(self , key_name , dict_data ,method_name = None  , run_raise = False):
+        method_name = method_name or "_check_key_dict"
+        error = ""
+
+        if not isinstance(dict_data, dict):
+            error = u"> chainConnectManager.{} : dict_data는 dict 자료형이어야 합니다.".format(method_name)
+
+        elif key_name not in dict_data:
+            error = u"> chainConnectManager.{} : {} 키가 존재하지 않습니다.".format(method_name, key_name)
+
+        if error:
+            if run_raise:
+                raise ValueError(error)
+            return False
+
+        return True
+
+        
+
+
+    def _copy_data(self, data):
+        """딕셔너리나 목록을 내부 항목까지 복사한다.
+
+        연결 대상별로 section_part 등의 기본 계획을 복사할 때 사용한다.
+        복사본에 체인 이름이나 연결 설정을 추가해도 원본과 다른 계획에 영향을 주지 않는다.
+
+        Args:
+            data (object): 복사할 값. 일반적으로 작업계획의 기본 딕셔너리.
+
+        Returns:
+            object: 원본과 별도로 수정할 수 있는 깊은 복사본.
+
+        Example:
+            plan = self._copy_data(self.section_part)
+            plan["destination_object"] = "detail_shoulder1"
+
+            # self.section_part의 destination_object는 None으로 유지된다.
+        """
+        return copy.deepcopy(data)
+
+    def _float_raise(self , value , method_name):
+        """연결 계획의 숫자 입력값이 int 또는 float인지 검사한다.
+
+        정수와 실수를 허용한다. Python에서 True와 False는 숫자처럼 계산할 수
+        있지만 이 검사는 두 값을 제외한다. ``0``은 유효한 숫자다.
+
+        Args:
+            value (object): 검사할 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 값이 int 또는 float가 아니거나 bool인 경우.
+
+        Examples:
+            self._float_raise(0, "example")
+            self._float_raise(2.5, "example")
+            self._float_raise(True, "example")  # ValueError
+        """
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(u"> chainConnectManager.{} : value는 int 또는 float여야 합니다. 입력값: {!r}".format(method_name, value))
+
+    def _bool_raise(self , names , method_name):
+        """값이 True 또는 False인지 확인한다.
+
+        ``1``, ``0``, ``'True'``는 각각 숫자나 문자열이므로 이 검사를 통과하지 않는다.
+
+        Args:
+            names (object): 검사할 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 값이 bool 타입이 아닌 경우.
+
+        Examples:
+            self._bool_raise(True, "example")
+            self._bool_raise(False, "example")
+            self._bool_raise(1, "example")  # ValueError
+        """
+
+        if not isinstance(names , bool):
+            raise ValueError(u"> chainConnectManager.{} : bool(True 또는 False) 자료형만 입력할 수 있습니다. 입력값: {!r}".format(method_name, names))
+
+    def _check_item(self, item , method_name , var_string , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
+        """입력값을 검사하고 발견한 첫 오류를 문자열로 돌려준다.
+
+        None, 문자열 타입, Maya 객체 존재 여부 순서로 검사한다. 첫 오류에서
+        메시지를 만들고, 다음 검사를 건너뛴다. 여러 항목의 오류를 모으려면
+        ``run_print=False, run_raise=False``로 호출하면 된다.
+
+        Args:
+            item (object): 검사할 Maya 노드 이름, 플러그 또는 일반 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            var_string (str): 검사할 항목의 이름. 예를 들어 ``'destination_object'``.
+            check_None (bool): True이면 ``None``을 오류로 처리한다.
+            check_exist (bool): True이면 Maya의 ``objExists()``로 존재 여부를 확인한다.
+                존재 검사를 켜면 입력값이 문자열인지도 먼저 확인한다.
+            check_str (bool): True이면 입력값이 문자열인지 검사한다.
+            run_print (bool): True이면 오류 메시지를 출력한다. 예외 옵션이 우선한다.
+            run_raise (bool): True이면 오류가 생길 때 ValueError를 발생시킨다.
+
+        Returns:
+            str: 검사에 실패하면 첫 오류 메시지. 모두 통과하면 빈 문자열 ``''``.
+
+        Raises:
+            ValueError: 검사에 실패했고 ``run_raise``가 True인 경우.
+
+        Examples:
+            # 이미 존재해야 하는 대상 검증. 오류 문자열만 반환한다.
+            message = self._check_item(
+                "detail_shoulder1", "example", "destination_object",
+                run_print=False, run_raise=False
+            )
+
+            # 사용자 정의 체인 이름 검증. 씬에 존재할 필요는 없다.
+            self._check_item(
+                "shoulder_bend", "example", "chain_name",
+                check_exist=False, run_raise=True
+            )
+
+            # None을 검사하여 오류 메시지를 얻는다.
+            message = self._check_item(
+                None, "example", "destination_object", run_print=False
+            )
+
+        check_None=False이어도 문자열 또는 존재 검사가 활성화되어 있으면
+        None은 해당 검사에서 실패한다. 문자열 검사는 타입만 확인하므로
+        빈 문자열이나 공백에 대한 검사는 필요한 호출부에서 수행한다.
+        """
+        print_string = ""
+
+        if check_None and item is None:
+            print_string = u"> chainConnectManager.{} : {} 값이 None입니다.".format(method_name, var_string)
+        elif (check_str or check_exist) and not isinstance(item, self.string_type):
+            print_string = u"> chainConnectManager.{} : {}는 문자열이어야 합니다. 입력값: {!r}".format(method_name, var_string, item)
+        elif check_exist and not cmds.objExists(item):
+            print_string = u"> chainConnectManager.{} : {}에 지정한 {!r} 오브젝트 또는 플러그가 존재하지 않습니다.".format(method_name, var_string, item)
+
+
+        if print_string:
+            if run_raise:
+                raise ValueError(print_string)
+            if run_print:
+                print(print_string)
+
+
+        return print_string
+
+    def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
+        """문자열인지 또는 Maya 씬에 존재하는지 검사하고 실패 시 예외를 낸다.
+
+        체인 이름이나 생성 예정 노드처럼 문자열만 검사할 때는
+        ``check_exist=False``로 호출한다. 실제 연결에 사용할 소스 및 대상
+        오브젝트나 플러그는 존재 검사도 사용한다.
+
+        Args:
+            item (object): 검사할 이름. 플러그 예시는 ``'bend_shoulder1.scaleX'``.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            check_exist (bool): True이면 Maya 씬에서 해당 이름을 찾는다.
+            check_str (bool): True이면 입력값이 문자열인지 확인한다.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 켜져 있는 검사 조건을 만족하지 못한 경우.
+
+        Examples:
+            self._exist_object_raise("detail_shoulder1", "example")
+            self._exist_object_raise("shoulder_bend", "example", False, True)
+
+        첫 번째 예제는 대상 오브젝트의 존재 여부도 검사한다.
+        두 번째 예제는 사용자 정의 체인 이름의 문자열 타입만 검사한다.
+        """
+
+        if check_str:
+            if not isinstance(item, self.string_type):
+                raise ValueError(u"> chainConnectManager.{} : 입력값은 문자열이어야 합니다. 입력값: {!r}".format(method_name, item))
+        if check_exist:
+            if not cmds.objExists(item ):
+                raise ValueError(u"> chainConnectManager.{} : {!r} 오브젝트 또는 플러그가 존재하지 않습니다.".format(method_name, item))
+
