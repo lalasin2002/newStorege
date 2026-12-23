@@ -6,7 +6,753 @@ import maya.cmds as cmds
 import os,sys , pprint , copy
 import builtins
 
-class fkManager():
+
+class nodeUtility(object):
+    """Maya 노드 생성, 연결과 입력 검증을 공유한다.
+
+    prefix_string을 생략하면 오류 메시지에 실제 클래스 이름을 표시한다.
+    """
+
+    try:
+        string_type = basestring
+    except NameError:
+        string_type = str
+
+    def __init__(self, prefix_string=None):
+        if prefix_string is None:
+            prefix_string = "> {}.".format(type(self).__name__)
+        self.prefix_string = prefix_string
+
+    def _get_joint_plan(self):
+        """조인트를 등록하는 매니저에서 등록 목록을 반환하도록 구현한다."""
+        raise NotImplementedError(self.prefix_string + "_get_joint_plan")
+
+    def _joint_raise(self , joint , method_name , check_registered=True):
+        """Maya joint의 존재 여부, 노드 타입, 작업계획 등록 여부를 확인한다.
+
+        등록하기 전에 joint가 맞는지만 검사하려면 ``check_registered=False``를
+        넘긴다. 이미 등록된 joint를 수정하는 메서드는 기본값을 사용한다.
+
+        Args:
+            joint (str): 검사할 Maya joint 이름.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            check_registered (bool): True이면 ``_get_joint_plan()``도 확인한다.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: joint를 찾을 수 없거나, 타입 또는 등록 상태가 잘못된 경우.
+        """
+        if not cmds.objExists(joint ):
+            raise ValueError(self.prefix_string + u"{} : {} 는 존재하지않습니다." .format(method_name,joint))
+        if not cmds.objectType(joint) == "joint":
+            raise ValueError(self.prefix_string + u"{} : {} 는 joint 타입이 아닙니다." .format(method_name,joint))
+        if check_registered and joint not in self._get_joint_plan():
+            raise ValueError(self.prefix_string + u"{} : {} 는 작업 계획에 등록되지않았습니다. define_joint메서드를 통해 먼저 정의하십시오.".format(method_name , joint))
+
+    def _bool_raise(self , names , method_name):
+        """값이 True 또는 False인지 확인한다.
+
+        ``1``, ``0``, ``'True'``는 각각 숫자나 문자열이므로 이 검사를 통과하지 않는다.
+
+        Args:
+            names (object): 검사할 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 값이 bool 타입이 아닌 경우.
+
+        Examples:
+            self._bool_raise(True, "example")
+            self._bool_raise(False, "example")
+            self._bool_raise(1, "example")  # ValueError
+        """
+
+        if not isinstance(names , bool):
+            raise ValueError(self.prefix_string + u"{} : bool(True 또는 False) 자료형만 입력할 수 있습니다. 입력값: {!r}".format(method_name, names))
+
+    def _float_raise(self , value , method_name):
+        """연결 계획의 숫자 입력값이 int 또는 float인지 검사한다.
+
+        정수와 실수를 허용한다. Python에서 True와 False는 숫자처럼 계산할 수
+        있지만 이 검사는 두 값을 제외한다. ``0``은 유효한 숫자다.
+
+        Args:
+            value (object): 검사할 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 값이 int 또는 float가 아니거나 bool인 경우.
+
+        Examples:
+            self._float_raise(0, "example")
+            self._float_raise(2.5, "example")
+            self._float_raise(True, "example")  # ValueError
+        """
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(self.prefix_string + u"{} : value는 int 또는 float여야 합니다. 입력값: {!r}".format(method_name, value))
+
+    def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
+        """문자열인지 또는 Maya 씬에 존재하는지 검사하고 실패 시 예외를 낸다.
+
+        체인 이름이나 생성 예정 노드처럼 문자열만 검사할 때는
+        ``check_exist=False``로 호출한다. 실제 연결에 사용할 소스 및 대상
+        오브젝트나 플러그는 존재 검사도 사용한다.
+
+        Args:
+            item (object): 검사할 이름. 플러그 예시는 ``'bend_shoulder1.scaleX'``.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            check_exist (bool): True이면 Maya 씬에서 해당 이름을 찾는다.
+            check_str (bool): True이면 입력값이 문자열인지 확인한다.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 켜져 있는 검사 조건을 만족하지 못한 경우.
+
+        Examples:
+            self._exist_object_raise("detail_shoulder1", "example")
+            self._exist_object_raise("shoulder_bend", "example", False, True)
+
+        첫 번째 예제는 대상 오브젝트의 존재 여부도 검사한다.
+        두 번째 예제는 사용자 정의 체인 이름의 문자열 타입만 검사한다.
+        """
+
+        if check_str:
+            if not isinstance(item, self.string_type):
+                raise ValueError(self.prefix_string + u"{} : 입력값은 문자열이어야 합니다. 입력값: {!r}".format(method_name, item))
+        if check_exist:
+            if not cmds.objExists(item ):
+                raise ValueError(self.prefix_string + u"{} : {!r} 오브젝트 또는 플러그가 존재하지 않습니다.".format(method_name, item))
+
+    def _check_item(self, item , method_name , var_string , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
+        """입력값을 검사하고 발견한 첫 오류를 문자열로 돌려준다.
+
+        None, 문자열 타입, Maya 객체 존재 여부 순서로 검사한다. 첫 오류에서
+        메시지를 만들고, 다음 검사를 건너뛴다. 여러 항목의 오류를 모으려면
+        ``run_print=False, run_raise=False``로 호출하면 된다.
+
+        Args:
+            item (object): 검사할 Maya 노드 이름, 플러그 또는 일반 값.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            var_string (str): 검사할 항목의 이름. 예를 들어 ``'destination_object'``.
+            check_None (bool): True이면 ``None``을 오류로 처리한다.
+            check_exist (bool): True이면 Maya의 ``objExists()``로 존재 여부를 확인한다.
+                존재 검사를 켜면 입력값이 문자열인지도 먼저 확인한다.
+            check_str (bool): True이면 입력값이 문자열인지 검사한다.
+            run_print (bool): True이면 오류 메시지를 출력한다. 예외 옵션이 우선한다.
+            run_raise (bool): True이면 오류가 생길 때 ValueError를 발생시킨다.
+
+        Returns:
+            str: 검사에 실패하면 첫 오류 메시지. 모두 통과하면 빈 문자열 ``''``.
+
+        Raises:
+            ValueError: 검사에 실패했고 ``run_raise``가 True인 경우.
+
+        Examples:
+            # 이미 존재해야 하는 대상 검증. 오류 문자열만 반환한다.
+            message = self._check_item(
+                "detail_shoulder1", "example", "destination_object",
+                run_print=False, run_raise=False
+            )
+
+            # 사용자 정의 체인 이름 검증. 씬에 존재할 필요는 없다.
+            self._check_item(
+                "shoulder_bend", "example", "chain_name",
+                check_exist=False, run_raise=True
+            )
+
+            # None을 검사하여 오류 메시지를 얻는다.
+            message = self._check_item(
+                None, "example", "destination_object", run_print=False
+            )
+
+        check_None=False이어도 문자열 또는 존재 검사가 활성화되어 있으면
+        None은 해당 검사에서 실패한다. 문자열 검사는 타입만 확인하므로
+        빈 문자열이나 공백에 대한 검사는 필요한 호출부에서 수행한다.
+        """
+        print_string = ""
+
+        if check_None and item is None:
+            print_string = self.prefix_string + u"{} : {} 값이 None입니다.".format(method_name, var_string)
+        elif (check_str or check_exist) and not isinstance(item, self.string_type):
+            print_string = self.prefix_string + u"{} : {}는 문자열이어야 합니다. 입력값: {!r}".format(method_name, var_string, item)
+        elif check_exist and not cmds.objExists(item):
+            print_string = self.prefix_string + u"{} : {}에 지정한 {!r} 오브젝트 또는 플러그가 존재하지 않습니다.".format(method_name, var_string, item)
+
+
+        if print_string:
+            if run_raise:
+                raise ValueError(print_string)
+            if run_print:
+                print(print_string)
+
+
+        return print_string
+
+    def _copy_data(self, data):
+        """딕셔너리나 목록을 내부 항목까지 복사한다.
+
+        예를 들어 switch_object_plan을 복사하면 내부의 blend_constraint도 함께 복사된다.
+        복사본의 constraint 노드 이름을 수정해도 다른 joint의 계획은 그대로 유지된다.
+
+        Args:
+            data (object): 복사할 값. 일반적으로 작업계획의 기본 딕셔너리.
+
+        Returns:
+            object: 원본과 별도로 수정할 수 있는 깊은 복사본.
+
+        Example:
+            plan = self._copy_data(self.switch_object_plan)
+            plan["blend_constraint"]["parentConstraint"] = True
+
+            # 기본 계획의 parentConstraint 값은 False로 유지된다.
+        """
+        return copy.deepcopy(data)
+
+    def _exist_node(self, item, node_type=None):
+        """Maya 씬에서 지정한 이름이 존재하는지, 필요하면 노드 타입도 확인한다.
+
+        Args:
+            item (str): 검사할 Maya 노드의 이름.
+            node_type (str or None): 예상하는 노드 타입. 문자열을 지정하면
+                실제 타입과 정확하게 일치하는지 확인한다. None이면 존재 여부만 검사한다.
+
+        Returns:
+            bool: 노드가 존재하고 지정된 타입 조건을 충족하면 True, 아니면 False.
+
+        Examples:
+            self._exist_node("arm_weight_BC")
+            self._exist_node("arm_weight_BC", "blendColors")
+            self._exist_node("arm_fkik_SR", "setRange")
+        """
+        exist = cmds.objExists(item)
+        if exist and isinstance(node_type, self.string_type):
+            return cmds.nodeType(item) == node_type
+        return exist
+
+    def is_dag(self , node_name):
+        """Maya 노드가 부모·자식 계층에 속할 수 있는 타입인지 확인한다.
+
+        DAG는 Maya에서 transform, joint, shape처럼 계층을 이루는 노드를 뜻한다.
+        화면에서 숨겨진 노드도 계층에 속할 수 있다. 이름이 존재하지 않으면
+        경고를 출력한다.
+
+        Args:
+            node_name (str): 검사할 Maya 노드 이름.
+
+        Returns:
+            bool: 노드 타입에 ``dagNode``가 포함되어 있으면 True.
+
+        Examples:
+            manager.is_dag("arm_result_JNT")  # 존재하는 joint이면 True
+            manager.is_dag("arm_CTRL")       # 존재하는 transform이면 True
+            manager.is_dag("arm_weight_BC")  # blendColors이면 False
+        """
+        if not cmds.objExists(node_name):
+            print("Warning: '{}' 오브젝트가 존재하지 않습니다.".format(node_name))
+            return False
+
+        inherited_types = cmds.nodeType(node_name, inherited=True)
+
+        return "dagNode" in inherited_types
+
+    def _create_node(self, names, node_type, method_name, set_value_dict=None,
+                     cnt_source_list=None, cnt_destination_list=None):
+        """Maya 노드를 만들고 속성값과 입출력 연결을 설정한다.
+
+        Maya가 반환하는 실제 이름으로 속성과 연결을 설정한다. 요청한 이름이
+        이미 있으면 Maya가 새로 붙인 이름이 반환된다.
+
+        Args:
+            names (str): Maya에 요청할 노드 이름.
+            node_type (str): Maya 노드 타입. 예를 들어 "multiplyDivide" 또는 "setRange".
+            method_name (str): 오류 메시지에 표시할 호출자 이름.
+            set_value_dict (dict, optional): 속성 이름과 초기값 계획.
+                예를 들어 {"input1X": {"value": 5}}.
+            cnt_source_list (list, optional): (외부 출력 플러그, 새 노드의 입력 속성) 목록.
+            cnt_destination_list (list, optional): (새 노드의 출력 속성, 외부 입력 플러그) 목록.
+
+        Returns:
+            tuple: 실제 노드 이름과 작업 결과. 결과 형식은
+                self._set_attr_connect_node()와 같다. 개별 설정이나 연결
+                오류는 결과의 "error"에 기록된다.
+
+        Raises:
+            ValueError: 요청한 이름이나 타입이 비었거나 Maya가 타입을 인식하지 못할 때.
+            TypeError: 속성 설정 계획 또는 연결 계획의 자료형이 잘못됐을 때.
+            RuntimeError: Maya에서 노드를 생성할 수 없을 때.
+
+        Example:
+            node, result = self._create_node(
+                names="arm_weight_BC",
+                node_type="blendColors",
+                method_name="build_transform_blend",
+                set_value_dict={
+                    "color1R": {"value": 0}, "color1G": {"value": 1},
+                    "color2R": {"value": 1}, "color2G": {"value": 0}
+                },
+                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")],
+                cnt_destination_list=[("outputR", "arm_fk_CTRL_GRP.visibility"),
+                                      ("outputG", "arm_ik_CTRL_GRP.visibility")]
+            )
+            if result["error"]:
+                raise RuntimeError(u"\\n".join(result["error"]))
+
+        노드 생성만 필요하면 세 선택 인자를 생략하거나 None으로 전달한다.
+        이름이 이미 존재하더라도 새 노드를 생성하는 명령이므로 기존 노드를
+        재사용하려면 _set_attr_connect_node()를 사용한다.
+        """
+        for arg_name, arg_value in (("names", names), ("node_type", node_type)):
+            if not isinstance(arg_value, self.string_type) or not arg_value.strip():
+                raise ValueError( self.prefix_string + u"{} : {}는 비어 있지 않은 문자열이어야 합니다.".format(method_name, arg_name) )
+
+        # 계획 자료형이 잘못되면 씬에 노드를 추가하기 전에 중단한다.
+        self._validate_attr_connect_options(
+            method_name, set_value_dict, cnt_source_list, cnt_destination_list
+        )
+        node = cmds.createNode(node_type, name=names)
+        actual_type = cmds.nodeType(node)
+        # Maya가 등록되지 않은 타입 대신 만든 임시 노드를 지운다.
+        if actual_type in ("unknown", "unknownDag", "unknownTransform") and not actual_type == node_type:
+            cmds.delete(node)
+            raise ValueError(self.prefix_string + u"{} : {}는 등록된 Maya 노드 타입이 아닙니다.".format(method_name, node_type))
+
+        return self._set_attr_connect_node(
+            node,
+            method_name,
+            set_value_dict=set_value_dict,
+            cnt_source_list=cnt_source_list,
+            cnt_destination_list=cnt_destination_list,
+        )
+
+    def _validate_attr_connect_options(self, method_name, set_value_dict, cnt_source_list, cnt_destination_list):
+        """노드의 속성 설정 및 입출력 연결 계획의 최상위 자료형을 검사한다.
+
+        _create_node()는 Maya 노드를 생성하기 전에 호출하고,
+        _set_attr_connect_node()도 씬을 편집하기 전에 호출한다.
+        이 메서드는 계획의 컨테이너 타입만 검사한다. 개별 속성이나 연결 쌍의
+        내용 검증은 실제 처리 메서드에서 수행한다.
+
+        Args:
+            method_name (str): 오류 메시지에 표시할 호출자 이름.
+            set_value_dict (dict or None): 설정할 속성값의 딕셔너리.
+            cnt_source_list (list or None): (외부 출력 플러그, 현재 노드 입력 속성) 목록.
+            cnt_destination_list (list or None): (현재 노드 출력 속성, 외부 입력 플러그) 목록.
+
+        Returns:
+            None: 입력 자료형이 모두 허용되는 경우.
+
+        Raises:
+            TypeError: None이 아닌 입력을 지정된 컨테이너 타입으로 받지 않은 경우.
+
+        Examples:
+            self._validate_attr_connect_options(
+                "build", {"color1G": {"value": 1}}, None,
+                [("outputG", "arm_ik_CTRL_GRP.visibility")]
+            )
+            self._validate_attr_connect_options("build", None, None, None)
+        """
+        validation_data = (
+            ("set_value_dict", set_value_dict, dict),
+            ("cnt_source_list", cnt_source_list, list),
+            ("cnt_destination_list", cnt_destination_list, list),
+        )
+        for arg_name, arg_value, arg_type in validation_data:
+            if arg_value is not None and not isinstance(arg_value, arg_type):
+                raise TypeError( self.prefix_string + u"{} : {}는 {} 자료형이어야 합니다.".format(method_name, arg_name, arg_type.__name__) )
+
+    def _set_attr_connect_node(self, node, method_name, set_value_dict=None,
+                               cnt_source_list=None, cnt_destination_list=None):
+        """기존 Maya 노드의 속성값을 설정하고 입력과 출력을 연결한다.
+
+        속성값, 입력 연결, 출력 연결 순서로 작업한다. 연결할 때 대상 속성에
+        기존 입력이 있으면 새 입력으로 교체한다. 개별 작업이 실패하면
+        오류를 결과에 남기고 다음 항목을 처리한다.
+
+        Args:
+            node (str): 씬에 존재하는 노드 이름. 이름이 겹치면 전체 경로를 전달한다.
+            method_name (str): 오류 메시지에 표시할 호출자 이름.
+            set_value_dict (dict, optional): 이 노드의 속성 이름을 키로 쓴다.
+                각 값은 {"value": 값}이고 Maya 타입이 필요하면 "type"을 추가한다.
+                예를 들어 {"input1": {"value": (1, 2, 3), "type": "float3"}}.
+            cnt_source_list (list, optional): (외부 출력 플러그, 이 노드 입력 속성)
+                쌍의 목록. 예를 들어 [("rig_CTRL.scaleX", "input2X")].
+            cnt_destination_list (list, optional): (이 노드 출력 속성, 외부 입력 플러그)
+                쌍의 목록. 예를 들어 [("outputX", "arm_JNT.translateX")].
+
+        Returns:
+            tuple: (node, print_result). 결과에는 노드 이름과 타입, 설정한 값,
+                입력과 출력 연결, 오류 목록이 들어 있다. sources와 destinations는
+                출발 플러그마다 연결에 성공한 대상 플러그를 리스트로 기록한다.
+                연결 요청이 없어도 같은 형식으로 반환한다.
+
+        Raises:
+            ValueError: node가 씬에 있는 노드 하나를 가리키지 않을 때.
+            TypeError: 속성 설정 계획이 딕셔너리가 아니거나 연결 계획이 목록이 아닐 때.
+
+        Examples:
+            # 기존 blendColors에 값, 입력 및 출력 연결을 한 번에 설정한다.
+            node, result = self._set_attr_connect_node(
+                node="arm_weight_BC",
+                method_name="build_transform_blend",
+                set_value_dict={
+                    "color1R": {"value": 0},
+                    "color1G": {"value": 1},
+                    "color2R": {"value": 1},
+                    "color2G": {"value": 0}
+                },
+                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")],
+                cnt_destination_list=[("outputR", "arm_fk_CTRL_GRP.visibility"),
+                                      ("outputG", "arm_ik_CTRL_GRP.visibility")]
+            )
+
+            if result["error"]:
+                raise RuntimeError(u"\\n".join(result["error"]))
+
+            # 값 설정 없이 연결만 작업할 수도 있다.
+            node, result = self._set_attr_connect_node(
+                "arm_weight_BC", "build", set_value_dict=None,
+                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")]
+            )
+
+        result["set_attr"]는 전체 플러그별 설정값을, result["sources"]와
+        result["destinations"]는 입력과 출력의 성공한 연결 정보를 기록한다.
+        실패한 항목은 result["error"]에서 확인한다. 각 선택 인자가 None이면
+        그 작업을 생략하며, 이미 성공한 작업은 이후 오류가 나도 되돌리지 않는다.
+        """
+        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
+            raise ValueError( self.prefix_string + u"{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
+        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
+        if not len(node_matches) == 1:
+            raise ValueError( self.prefix_string + u"{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
+        self._validate_attr_connect_options(method_name, set_value_dict, cnt_source_list, cnt_destination_list)
+
+        print_result = {
+            "name": node,
+            "node_type": cmds.nodeType(node_matches[0]),
+            "set_attr": {},
+            "sources": {},
+            "destinations": {},
+            "error": [],
+        }
+        compound_types = (
+            "double2", "double3",
+            "float2", "float3",
+            "long2", "long3",
+            "short2", "short3",
+        )
+
+        def record_error(error):
+            message = self.prefix_string + u"{} : 오류 내용 {}".format(method_name, error)
+            print(message)
+            print_result["error"].append(message)
+
+        # 속성값을 먼저 설정해 연결 전의 초기값을 지정한다.
+        for input_attr, attr_data in (set_value_dict or {}).items():
+            try:
+                if not isinstance(attr_data, dict):
+                    raise TypeError(u"{} : dict 자료형이어야 합니다.".format(input_attr))
+                if "value" not in attr_data:
+                    raise ValueError(u"{} : value가 정의되지 않았습니다.".format(input_attr))
+
+                set_value = attr_data["value"]
+                set_type = attr_data.get("type")
+                flags = {"type": set_type} if set_type else {}
+                key_data = "{}.{}".format(node, input_attr)
+                if set_type in compound_types:
+                    cmds.setAttr(key_data, *set_value, **flags)
+                else:
+                    cmds.setAttr(key_data, set_value, **flags)
+                print_result["set_attr"][key_data] = set_value
+            except Exception as error:
+                record_error(error)
+
+        # 외부 출력은 전체 플러그로 받고, 이 노드의 입력에는 이름과 점을 붙인다.
+        for source_item in cnt_source_list or []:
+            try:
+                if not isinstance(source_item, (list, tuple)) or not len(source_item) == 2:
+                    raise ValueError( u"cnt_source_list: {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
+                source_obj_attr, node_attr = source_item
+                value_data = "{}.{}".format(node, node_attr)
+                cmds.connectAttr(source_obj_attr, value_data, force=True)
+                print_result["sources"].setdefault(source_obj_attr, []).append(value_data)
+            except Exception as error:
+                record_error(error)
+
+        # 이 노드의 출력에는 이름과 점을 붙이고, 외부 입력은 전달받은 플러그를 쓴다.
+        for destination_item in cnt_destination_list or []:
+            try:
+                if not isinstance(destination_item, (list, tuple)) or not len(destination_item) == 2:
+                    raise ValueError( u"cnt_destination_list: {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
+                output_attr, destination = destination_item
+                key_out_data = "{}.{}".format(node, output_attr)
+                cmds.connectAttr(key_out_data, destination, force=True)
+                print_result["destinations"].setdefault(key_out_data, []).append(destination)
+            except Exception as error:
+                record_error(error)
+
+        return node, print_result
+
+    def _break_connect_node(self, node, method_name, brk_sources_list=None,
+                            brk_destionation_list=None):
+        """지정한 Maya 노드의 입력 및 출력 연결을 해제한다.
+
+        지정한 노드의 속성을 기준으로 들어오는 연결과 나가는 연결을 각각
+        해제할 수 있다. 속성 이름 앞에는 node가 자동으로 붙으며, 외부
+        플러그는 "노드이름.속성" 형식으로 전달한다.
+
+        Args:
+            node (str): 연결을 해제할 기준 노드. 이름이 중복되면 전체 경로로 지정한다.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            brk_sources_list (list, optional): (외부 출력 플러그, 기준 노드의 입력 속성)
+                쌍의 목록. 외부 출력 플러그를 None으로 지정하면 해당 입력 속성에
+                연결된 소스를 찾아 해제한다.
+            brk_destionation_list (list, optional): (기준 노드의 출력 속성, 외부 입력 플러그)
+                쌍의 목록. 외부 입력 플러그를 None으로 지정하면 해당 출력 속성에
+                연결된 모든 대상을 찾아 해제한다.
+
+        Returns:
+            dict: 노드 이름(name), 노드 타입(node_type), 해제에 성공한 외부
+                출력 플러그 목록(break_sources), 외부 입력 플러그 목록
+                (braek_destinations), 오류 메시지 목록(error).
+
+        Raises:
+            ValueError: 노드 이름이 유효하지 않거나 노드를 하나로 찾을 수 없을 때,
+                또는 연결 목록이 list 자료형이 아닐 때.
+
+        Examples:
+            1. 특정 입력 및 출력 연결만 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[("rig_CTRL.scaleX", "input2X")],
+                    brk_destionation_list=[("outputX", "arm_JNT.translateX")]
+                )
+
+            위 연결들이 존재하여 정상적으로 해제되면 반환값은 다음과 같다.
+
+                {
+                    "name": "arm_length_md",
+                    "node_type": "multiplyDivide",
+                    "break_sources": ["rig_CTRL.scaleX"],
+                    "braek_destinations": ["arm_JNT.translateX"],
+                    "error": []
+                }
+
+            2. 외부 플러그 이름을 모를 때 해당 속성의 연결을 자동으로 찾아 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input1X"), (None, "input2X")],
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            input1X, input2X의 입력 연결과 outputX의 모든 출력 연결을 해제한다.
+            지정하지 않은 속성의 연결은 유지한다.
+
+            3. 입력 연결만 해제하고 출력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input2X")],
+                    brk_destionation_list=None
+                )
+
+            arm_length_md.input2X에 들어오는 연결을 찾아 해제한다.
+
+            4. 출력 연결만 해제하고 입력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            arm_length_md.outputX에서 나가는 모든 연결을 해제한다.
+
+            5. 입력과 출력 목록을 모두 None으로 지정한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=None
+                )
+
+            노드 정보만 반환하며 어떠한 연결도 해제하지 않는다.
+
+        연결 목록 자체가 None 또는 빈 리스트이면 해당 방향은 처리하지 않는다.
+        튜플 안의 None은 외부 플러그 위치에만 사용한다.
+        자동 탐색 시 연결이 없으면 건너뛴다. 항목별 검증이나 해제에 실패하면
+        error에 기록하고 다음 항목을 계속 처리한다.
+        """
+        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
+            raise ValueError( self.prefix_string + u"{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
+
+        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
+        if not len(node_matches) == 1:
+            raise ValueError( self.prefix_string + u"{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
+
+        for arg_name, items in (
+            ("brk_sources_list", brk_sources_list),
+            ("brk_destionation_list", brk_destionation_list),
+        ):
+            if items is not None and not isinstance(items, list):
+                raise ValueError( self.prefix_string + u"{} : {}는 list 자료형이어야 합니다.".format(method_name, arg_name) )
+
+        node = node_matches[0]
+        print_result = {
+            "name": node,
+            "node_type": cmds.nodeType(node),
+            "break_sources": [],
+            "braek_destinations": [],
+            "error": [],
+        }
+
+        def _exist_dot(item):
+            return isinstance(item, self.string_type) and "." in item
+
+        def record_error(error):
+            message = self.prefix_string + u"{} : 오류 내용 {}".format(method_name, error)
+            print_result["error"].append(message)
+
+        for source_item in brk_sources_list or []:
+            try:
+                if not isinstance(source_item, (tuple, list)) or not len(source_item) == 2:
+                    raise ValueError( u"brk_sources_list : {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
+                source_plug, node_attr = source_item
+                node_plug = "{}.{}".format(node, node_attr)
+                if not cmds.objExists(node_plug):
+                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
+
+                if source_plug is None:
+                    break_sources = cmds.listConnections(node_plug, s=True, d=False, p=True) or []
+                elif _exist_dot(source_plug) and cmds.objExists(source_plug):
+                    break_sources = [source_plug]
+                else:
+                    raise ValueError(u"{}는 유효한 외부 출력 플러그가 아닙니다.".format(source_plug))
+            except (RuntimeError, TypeError, ValueError) as error:
+                record_error(error)
+                continue
+
+            for break_source in break_sources:
+                try:
+                    cmds.disconnectAttr(break_source, node_plug)
+                except RuntimeError as error:
+                    record_error(error)
+                else:
+                    print_result["break_sources"].append(break_source)
+
+        for destination_item in brk_destionation_list or []:
+            try:
+                if not isinstance(destination_item, (tuple, list)) or not len(destination_item) == 2:
+                    raise ValueError( u"brk_destionation_list : {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
+                node_attr, destination_plug = destination_item
+                node_plug = "{}.{}".format(node, node_attr)
+                if not cmds.objExists(node_plug):
+                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
+
+                if destination_plug is None:
+                    break_destionations = cmds.listConnections(node_plug, s=False, d=True, p=True) or []
+                elif _exist_dot(destination_plug) and cmds.objExists(destination_plug):
+                    break_destionations = [destination_plug]
+                else:
+                    raise ValueError(u"{}는 유효한 외부 입력 플러그가 아닙니다.".format(destination_plug))
+            except (RuntimeError, TypeError, ValueError) as error:
+                record_error(error)
+                continue
+
+            for break_destionation in break_destionations:
+                try:
+                    cmds.disconnectAttr(node_plug, break_destionation)
+                except RuntimeError as error:
+                    record_error(error)
+                else:
+                    print_result["braek_destinations"].append(break_destionation)
+
+        return print_result
+
+    def _set_custom_attr(self , item , attr_name, method_name  , min =0 , max = 10 ):
+        """Maya 노드에 숫자 속성을 만들거나 기존 속성의 제한을 변경한다.
+
+        새 속성은 키프레임을 줄 수 있는 ``double``로 생성한다. 기존 속성은
+        최소·최대 제한만 변경한다. 이 메서드는 씬을 편집하고, 계획 저장은
+        호출하는 쪽에서 별도로 수행한다. fkikManager에서는 build_switch_attr()가
+        등록된 스위치 설정을 실제 속성으로 만들 때 이 메서드를 사용한다.
+
+        Args:
+            item (str): 속성을 소유할 기존 Maya 노드 이름.
+            attr_name (str): 추가하거나 수정할 속성의 이름.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            min (int 또는 float 또는 None): 최소 제한. ``None``이면 제한을 제거한다.
+            max (int 또는 float 또는 None): 최대 제한. ``None``이면 제한을 제거한다.
+
+        Returns:
+            None: 별도 값을 반환하지 않는다.
+
+        Raises:
+            ValueError: 대상이나 제한값이 잘못되었거나 최소값이 최대값보다 큰 경우.
+
+        Examples:
+            self._set_custom_attr("arm_CTRL", "fkik", "build_switch_attr", 0, 10)
+            self._set_custom_attr("arm_CTRL", "offset", "build", None, None)
+
+        첫 번째 예제는 0~10 범위의 double 속성을 만들거나 기존 제한을 갱신한다.
+        두 번째 예제는 최소·최대 제한을 사용하지 않는 속성을 구성한다.
+        """
+
+        self._exist_object_raise(item , method_name)
+        self._exist_object_raise( attr_name , method_name , False , True)
+
+        if min is not None:
+            self._float_raise(min, method_name)
+        if max is not None:
+            self._float_raise(max, method_name)
+
+
+        if min is not None and max is not None:
+            if min > max:
+                raise ValueError( self.prefix_string + u"_set_custom_attr : min {} 이 max {} 보다 큽니다.".format(min, max) )
+
+
+        is_attr = cmds.attributeQuery( attr_name ,node = item , ex =1 )
+        #objectAttr = "{}.{}" .format(item , attr_name)
+        edit_flag = {}
+
+
+        if min is None:
+            edit_flag.update({"hasMinValue" : False  })
+        else:
+            edit_flag.update({"hasMinValue" : True  , "min" : min})
+        if max is None:
+            edit_flag.update({"hasMaxValue" : False  })
+        else:
+            edit_flag.update({"hasMaxValue" : True  , "max" : max})
+
+
+        if is_attr:
+            edit_flag.update({"e" : True})
+            cmds.addAttr( "{}.{}".format(item, attr_name) ,**edit_flag )
+
+        else:
+            edit_flag.update({ "ln" : attr_name , "at" :"double" , "k" : True })
+            cmds.addAttr( item , **edit_flag)
+
+
+class fkManager(nodeUtility):
     """FK 조인트의 컨트롤, constraint, attribute 연결을 계획하고 생성한다.
 
     각 설정 메서드는 Maya 씬을 즉시 수정하지 않고 ``work_plan``에 작업 내용을
@@ -34,13 +780,10 @@ class fkManager():
             manager.build()
     """
 
-    def __init__(self):
+    def __init__(self, prefix_string=None):
         """빈 FK 작업 계획과 Python 버전별 문자열 타입 정보를 초기화한다."""
 
-        try:
-            self.string_type = basestring
-        except NameError:
-            self.string_type = str
+        super().__init__(prefix_string)
 
         self.work_plan = {}
         self.detail_plan = {
@@ -82,20 +825,20 @@ class fkManager():
         #un_used
         # if index is not None:
         #     if isinstance(index, bool) or not isinstance(index, int):
-        #         raise ValueError(u"> fkManager.{} : index 입력에는 int만 적용됩니다.".format(method_name))
+        #         raise ValueError(self.prefix_string + u"{} : index 입력에는 int만 적용됩니다.".format(method_name))
         #     if index < 0:
-        #         raise ValueError(u"> fkManager.{} : index는 0 이상이어야 합니다." .format(method_name))
+        #         raise ValueError(self.prefix_string + u"{} : index는 0 이상이어야 합니다." .format(method_name))
 
         exist_jnt_in_plan = self.work_plan.get(jnt)
         #un_used
         # if index is None:
         #     index = self._query_index()
-    
+
         data = {
             "joint" : jnt,
             # "index" : index  #un_used
         }
-        
+
 
         if exist_jnt_in_plan:
             self.work_plan[jnt].update(data)
@@ -169,7 +912,6 @@ class fkManager():
             self.define_ctrl(ctrl , jnt)
         self.work_plan[jnt].update(data)
 
-
     def define_point_constraint(self , jnt , apply = True , maintain_offset = True , ctrl = None):
         """joint에 point_constraint를 생성하도록 계획한다.
 
@@ -189,7 +931,7 @@ class fkManager():
 
         method_name = "define_point_constraint"
         self._joint_raise(jnt , method_name , True)
-        
+
         self._bool_raise(apply , method_name)
         self._bool_raise(maintain_offset  , method_name)
 
@@ -221,7 +963,7 @@ class fkManager():
 
         method_name = "define_orient_constraint"
         self._joint_raise(jnt , method_name , True)
-        
+
         self._bool_raise(apply , method_name)
         self._bool_raise(maintain_offset  , method_name)
 
@@ -253,7 +995,7 @@ class fkManager():
 
         method_name = "define_scale_constraint"
         self._joint_raise(jnt , method_name , True)
-        
+
         self._bool_raise(apply , method_name)
         self._bool_raise(maintain_offset  , method_name)
 
@@ -297,19 +1039,19 @@ class fkManager():
         self._joint_raise(jnt , method_name , True)
 
         if not isinstance(input_connects , list):
-            raise ValueError(u"> fkManager.{} : input_connects 는 list이어야합니다.".format(method_name) .format(method_name))
+            raise ValueError(self.prefix_string + u"{} : input_connects 는 list이어야합니다.".format(method_name) .format(method_name))
 
         check_tuple_element = all(isinstance(element , tuple) and len(element) == 2 for element in input_connects )
         if check_tuple_element is False:
-            raise ValueError(u"> fkManager.{} : input_connects 의 tuple element는 tuple 이어야하며 , 크기는 2이어야합니다.".format(method_name))
-        
+            raise ValueError(self.prefix_string + u"{} : input_connects 의 tuple element는 tuple 이어야하며 , 크기는 2이어야합니다.".format(method_name))
+
         check_element_string_in_tuple = all( isinstance(element , self.string_type) for tuple_data in input_connects for element in  tuple_data )
         if check_element_string_in_tuple is False:
-            raise ValueError(u"> fkManager.{} : input_connects의 최종 element는 string 타입이여야합니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : input_connects의 최종 element는 string 타입이여야합니다.".format(method_name))
 
 
         self.work_plan[jnt]["source_connect_data"] = input_connects
-        
+
 
     def check_plan(self):
         """현재 ``work_plan``이 안전하게 build 가능한지 검사한다.
@@ -337,7 +1079,7 @@ class fkManager():
         # check_attrs = [".translate" , ".rotate" , ".scale"]
 
         if not self.work_plan:
-            raise ValueError(u"> fkManager.{} : 작업계획이 없습니다. ".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : 작업계획이 없습니다. ".format(method_name))
 
         for jnt , data in self.work_plan.items():
             joint = data.get("joint")
@@ -352,9 +1094,9 @@ class fkManager():
             is_connects = data.get("source_connect_data")
 
             if exist_jnt is False:
-                raise ValueError(u"> fkManager.{} : {} 지정된 조인트 가 없습니다.".format(method_name ,data.get("joint") ))
+                raise ValueError(self.prefix_string + u"{} : {} 지정된 조인트 가 없습니다.".format(method_name ,data.get("joint") ))
             if exist_ctrl is False:
-                raise ValueError(u"> fkManager.{} : {} - {} 지정된 오브젝트가 없습니다.".format(method_name ,jnt , data.get("ctrl") ))
+                raise ValueError(self.prefix_string + u"{} : {} - {} 지정된 오브젝트가 없습니다.".format(method_name ,jnt , data.get("ctrl") ))
 
             # source_data = cmds.listConnections(joint, s=1, d=0, p=1, c=1)
 
@@ -364,17 +1106,17 @@ class fkManager():
 
             # connect_check
             if is_parent and (check_translate or check_rotate):
-                raise ValueError( u"> fkManager.{} : {} - parent_constraint 작업에 충돌이 있습니다. \n     > source_translate : {}\n>      >source_rotate : {}" .format(method_name , jnt , check_translate , check_rotate) )
+                raise ValueError( self.prefix_string + u"{} : {} - parent_constraint 작업에 충돌이 있습니다. \n     > source_translate : {}\n>      >source_rotate : {}" .format(method_name , jnt , check_translate , check_rotate) )
             if is_point and check_translate:
-                raise ValueError( u"> fkManager.{} : {} - point_constraint 작업에 충돌이 있습니다. \n     > source_translate : {}" .format(method_name , jnt ,check_translate ) )
+                raise ValueError( self.prefix_string + u"{} : {} - point_constraint 작업에 충돌이 있습니다. \n     > source_translate : {}" .format(method_name , jnt ,check_translate ) )
             if is_orient and check_rotate:
-                raise ValueError( u"> fkManager.{} : {} - orient_constraint 작업에 충돌이 있습니다.\n      > source_rotate : {}" .format(method_name , jnt , check_rotate) )
+                raise ValueError( self.prefix_string + u"{} : {} - orient_constraint 작업에 충돌이 있습니다.\n      > source_rotate : {}" .format(method_name , jnt , check_rotate) )
             if is_scale and check_scale:
-                raise ValueError( u"> fkManager.{} : {} - scale_constraint 작업에 충돌이 있습니다.\n      > source_scale : {}" .format(method_name , jnt , check_scale) )
+                raise ValueError( self.prefix_string + u"{} : {} - scale_constraint 작업에 충돌이 있습니다.\n      > source_scale : {}" .format(method_name , jnt , check_scale) )
 
             # constraint_check
             if is_parent and (is_orient or is_point):
-                raise ValueError( u"> fkManager.{} : {} - parent_constraint 작업에 point/orient_constraint 과 같이 사용할수 없습니다." u"\n      > point_constraint : {}" u"\n      > orient_constraint : {}".format(method_name , jnt , is_point , is_orient) )
+                raise ValueError( self.prefix_string + u"{} : {} - parent_constraint 작업에 point/orient_constraint 과 같이 사용할수 없습니다." u"\n      > point_constraint : {}" u"\n      > orient_constraint : {}".format(method_name , jnt , is_point , is_orient) )
 
             if is_connects:
                 translate_attrs = {"translate", "translateX", "translateY", "translateZ", "t", "tx", "ty", "tz"}
@@ -390,27 +1132,27 @@ class fkManager():
                     exist_jnt_attr = cmds.objExists(jnt_attr  )
 
                     if exist_source == False:
-                        raise ValueError("> fkManager.{} : {} - source plug {} 가 존재하지 않습니다." .format(method_name , joint , input_source ))
+                        raise ValueError(self.prefix_string + "{} : {} - source plug {} 가 존재하지 않습니다." .format(method_name , joint , input_source ))
                     if exist_jnt_attr == False:
-                        raise ValueError("> fkManager.{} : {} - destination의 {} 가 존재하지 않습니다." .format(method_name , joint , jnt_attr  ))
+                        raise ValueError(self.prefix_string + "{} : {} - destination의 {} 가 존재하지 않습니다." .format(method_name , joint , jnt_attr  ))
 
                     if jnt_attr in planned_destinations:
-                        raise ValueError("> fkManager.{} : {} - destination {} 에 중복된 연결 계획이 있습니다.".format(method_name, joint, jnt_attr))
+                        raise ValueError(self.prefix_string + "{} : {} - destination {} 에 중복된 연결 계획이 있습니다.".format(method_name, joint, jnt_attr))
                     planned_destinations.add(jnt_attr)
 
                     incoming_source = cmds.listConnections(jnt_attr, source=True, destination=False, plugs=True) or []
                     if incoming_source:
-                        raise ValueError("> fkManager.{} : {} - destination {} 에 이미 연결이 있습니다. {}".format(method_name, joint, jnt_attr, incoming_source))
+                        raise ValueError(self.prefix_string + "{} : {} - destination {} 에 이미 연결이 있습니다. {}".format(method_name, joint, jnt_attr, incoming_source))
 
                     destination_leaf = destination_attr.rsplit(".", 1)[-1]
                     if is_parent and (destination_leaf in translate_attrs or destination_leaf in rotate_attrs):
-                        raise ValueError("> fkManager.{} : {} - {} 연결이 parent_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
+                        raise ValueError(self.prefix_string + "{} : {} - {} 연결이 parent_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
                     if is_point and destination_leaf in translate_attrs:
-                        raise ValueError("> fkManager.{} : {} - {} 연결이 point_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
+                        raise ValueError(self.prefix_string + "{} : {} - {} 연결이 point_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
                     if is_orient and destination_leaf in rotate_attrs:
-                        raise ValueError("> fkManager.{} : {} - {} 연결이 orient_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
+                        raise ValueError(self.prefix_string + "{} : {} - {} 연결이 orient_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
                     if is_scale and destination_leaf in scale_attrs:
-                        raise ValueError("> fkManager.{} : {} - {} 연결이 scale_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
+                        raise ValueError(self.prefix_string + "{} : {} - {} 연결이 scale_constraint 작업과 충돌합니다.".format(method_name, joint, jnt_attr))
 
     def build(self):
         """작업 계획을 검증하고 Maya 씬에 FK 구동 관계를 생성한다.
@@ -469,8 +1211,8 @@ class fkManager():
                     try:
                         cmds.connectAttr(source , detination , f= 1)
                     except Exception as e:
-                        raise ValueError (u"> fkManager.{} : {} - 오류 내용 \n     > {}" .format(method_name , jnt , e))
-                        
+                        raise ValueError (self.prefix_string + u"{} : {} - 오류 내용 \n     > {}" .format(method_name , jnt , e))
+
 
     #--------------------------------------------helper
 
@@ -529,63 +1271,16 @@ class fkManager():
 
 
 
-    def _bool_raise(self , names , method_name):
-        """입력값이 정확한 bool 타입인지 검사한다.
-
-        Args:
-            names (object): 검사할 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-
-        Raises:
-            ValueError: 입력값이 bool 타입이 아닌 경우.
-        """
-
-        if not isinstance(names , bool):
-            raise ValueError(u"> fkManager.{} : {} 입력은 True , False 만 가능합니다." .format(method_name , names))
-
-        
-
-    def _joint_raise(self , joint , method_name , check_registered=True):
-        """Joint 존재 여부, 노드 타입과 등록 상태를 검증한다.
-
-        Args:
-            joint (str): 검사할 Maya 노드 이름.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_registered (bool): True이면 ``work_joints`` 등록 여부도 확인한다.
-
-        Raises:
-            ValueError: 노드가 없거나 Joint가 아니거나 등록되지 않은 경우.
-        """
-        if not cmds.objExists(joint ):
-            raise ValueError(u"> fkManager.{} : {} 는 존재하지않습니다." .format(method_name,joint))
-        if not cmds.objectType(joint) == "joint":
-            raise ValueError(u"> fkManager.{} : {} 는 joint 타입이 아닙니다." .format(method_name,joint))
-        if check_registered and joint not in self.work_plan:
-            raise ValueError(u"> fkManager.{} : {} 는 work_joints 변수에 등록되지않았습니다. define_joint메서드를 통해 먼저 정의하십시오.".format(method_name , joint))
-
-    def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
-        """입력값의 문자열 여부와 Maya 객체 존재 여부를 선택적으로 검증한다.
-
-        Args:
-            item (object): 검사할 노드 이름, Plug 또는 일반 문자열.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_exist (bool): True이면 ``cmds.objExists`` 검사를 수행한다.
-            check_str (bool): True이면 문자열 자료형인지 확인한다.
-
-        Raises:
-            ValueError: 활성화된 검사 조건을 만족하지 못한 경우.
-        """
-
-        if check_str:
-            if not isinstance(item, self.string_type):
-                raise ValueError(u"> fkManager.{} : {} 는 문자열 이어야합니다.."  .format(method_name,item))
-        if check_exist:
-            if not cmds.objExists(item ):
-                raise ValueError(u"> fkManager.{} : {} 는 존재하지않습니다." .format(method_name,item))
-        
 
 
-class ikManager():
+
+    def _get_joint_plan(self):
+        return self.work_plan
+
+
+
+
+class ikManager(nodeUtility):
     """Maya IK 체인의 stretch, volume, slider, PV stretch를 설정하고 연결한다.
 
     각 메서드에서 등록한 설정은 ``work_plan``에 저장한다. locator, 거리 노드,
@@ -712,7 +1407,7 @@ class ikManager():
         ikm.build_cnt_joint()
     """
 
-    def __init__(self):
+    def __init__(self, prefix_string=None):
         """빈 IK 작업 계획과 새 항목을 만들 때 쓸 기본값을 준비한다.
 
         ``work_plan``은 컨트롤, joint, IK Handle, 거리, 노드 이름을 저장하는
@@ -725,10 +1420,7 @@ class ikManager():
         Example:
             >>> manager = ikManager()
         """
-        try:
-            self.string_type = basestring
-        except NameError:
-            self.string_type = str
+        super().__init__(prefix_string)
 
 
         self.axis = ["X" , "Y" , "Z" , "x" , "y" , "z"]
@@ -747,7 +1439,7 @@ class ikManager():
                 "min" : None,
                 "max" :  None,
                 "set_range_node" : None
-                
+
             },
             "volume_switch_attr" : {
                 "object" : None,
@@ -818,9 +1510,9 @@ class ikManager():
                         "end_transform" : None
                         },
                     "joint_total_length" : None,
-            
+
                     }
-            
+
         }
         self.pv_stretch_plan = {
             "pv_ratio_node" :None,
@@ -887,9 +1579,6 @@ class ikManager():
         self._exist_object_raise(name , method_name, True , True)
         self.work_plan["ctrl"] = name
 
-
-
-
     def define_joint(self, joint_object , primary_axis , other_axis = None):
         """기존 Maya joint를 등록하고 축과 기본 길이를 설정한다.
 
@@ -932,7 +1621,6 @@ class ikManager():
             else:
                 self.work_plan["joints"][joint_object] = previous_joint_plan
             raise
-
 
     def define_total_joint_length(self, start_joint=None, end_joint=None, set_length=None):
         """체인의 인접 joint 사이 거리를 더해 전체 길이를 얻는다.
@@ -1042,8 +1730,6 @@ class ikManager():
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["ratio_node"] = node_name
 
-
-
     def define_stretchBlend_node(self , node_name ):
         """신장 효과를 섞을 blend 노드의 이름을 등록한다.
 
@@ -1092,13 +1778,13 @@ class ikManager():
         method_name = "define_pv_stretch_data"
         distance_keys = ("start_pv_distance", "end_pv_distance")
         if distance_key not in distance_keys:
-            raise ValueError( u"> ikManager.{} : distance_key는 {} 중 하나여야 합니다.".format(method_name, distance_keys) )
+            raise ValueError( self.prefix_string + u"{} : distance_key는 {} 중 하나여야 합니다.".format(method_name, distance_keys) )
 
         # ratio와 blend는 빌드에서 생성할 노드 이름이다.
         for field, node_name in (("pv_ratio_node", pv_ratio_node), ("pv_blend", pv_blend) , ("pv_scaleDefault", pv_scaleDefault)):
             self._exist_object_raise(node_name, method_name, False, True)
             if not node_name.strip():
-                raise ValueError(u"> ikManager.{} : {} 이름이 비어 있습니다.".format(method_name, field))
+                raise ValueError(self.prefix_string + u"{} : {} 이름이 비어 있습니다.".format(method_name, field))
 
         self._exist_object_raise(destination_joint, method_name, False, True)
         self._joint_raise(destination_joint, method_name, True)
@@ -1131,7 +1817,6 @@ class ikManager():
         method_name = "define_volumeBlend_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["volume_blend_node"] = node_name
-
 
     def define_volumeDivide_node(self , node_name ):
         """볼륨 보존 계산에서 나눗셈에 사용할 노드 이름을 등록한다.
@@ -1173,7 +1858,6 @@ class ikManager():
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["volume_power_node"] = node_name
 
-
     def define_volumeOffset_node(self , node_name ):
         """볼륨 보존 결과를 추가로 보정할 노드 이름을 등록한다.
 
@@ -1193,7 +1877,7 @@ class ikManager():
         method_name = "define_volumeOffset_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         self.work_plan["core_node"]["volume_offset_node"] = node_name
-        
+
 
     def define_stretchCondition_node(self , node_name ,operation  =3):
         """신장 여부를 판단할 condition 노드의 이름과 비교 방식을 등록한다.
@@ -1214,7 +1898,7 @@ class ikManager():
         method_name = "define_stretchCondition_node"
         self._exist_object_raise(node_name , method_name  , False , True)
         if isinstance(operation, bool) or not isinstance(operation, int):
-            raise ValueError(u"> ikManager.{} : operation은 정수여야 합니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : operation은 정수여야 합니다.".format(method_name))
 
         self.work_plan["core_node"]["condition_node"].update({
             "name": node_name,
@@ -1242,7 +1926,7 @@ class ikManager():
         if cmds.nodeType(item) == obj_type:
             return item
         shapes = cmds.listRelatives(item, s=True, ni=True, f=True) or []
-        
+
         for shape in shapes:
             if cmds.nodeType(shape) == obj_type:
                 return shape
@@ -1277,19 +1961,19 @@ class ikManager():
 
         self._joint_raise(joint_object , pre_method_name , True)
         if not isinstance(primary_axis , self.string_type):
-            raise ValueError(u"> ikManager.{} : {}는 문자열이어야합니다." .format(pre_method_name , primary_axis))
+            raise ValueError(self.prefix_string + u"{} : {}는 문자열이어야합니다." .format(pre_method_name , primary_axis))
         if not primary_axis in self.axis:
             # self.axis = ["X" , "Y" , "Z" , "x" , "y" , "z"]
-            raise ValueError(u"> ikManager.{} : {}는 {} 중 하나여야만 합니다.".format(pre_method_name , primary_axis , self.axis)) 
+            raise ValueError(self.prefix_string + u"{} : {}는 {} 중 하나여야만 합니다.".format(pre_method_name , primary_axis , self.axis))
 
 
-        
+
         if other_axis and not isinstance(other_axis , (list, tuple)):
-            raise ValueError(u"> ikManager.{} : other_axis는 list 혹은, tuple 이어야합니다." .format(pre_method_name , other_axis))
+            raise ValueError(self.prefix_string + u"{} : other_axis는 list 혹은, tuple 이어야합니다." .format(pre_method_name , other_axis))
 
         if other_axis and not all(isinstance(element, self.string_type) and element in self.axis for element in other_axis):
-            raise ValueError(u"> ikManager.{} : other_axis 의 요소는 {} 에 해당되어야합니다.".format(pre_method_name , self.axis))
-        
+            raise ValueError(self.prefix_string + u"{} : other_axis 의 요소는 {} 에 해당되어야합니다.".format(pre_method_name , self.axis))
+
 
         set_primary_axis = primary_axis.upper()
         set_other_axis = []
@@ -1300,7 +1984,7 @@ class ikManager():
             set_other_axis = list(set([element.upper() for element in other_axis]))
             set_other_axis = sorted(set_other_axis, key=upper_axis.index)
             if not len(set_other_axis) == 2:
-                raise ValueError(u"> ikManager.{} : other_axis 요소 갯수가 2가 아니거나 중복된 요소가 존재합니다." "     > other_axis : {}" .format(pre_method_name , set_other_axis))
+                raise ValueError(self.prefix_string + u"{} : other_axis 요소 갯수가 2가 아니거나 중복된 요소가 존재합니다." "     > other_axis : {}" .format(pre_method_name , set_other_axis))
 
         if auto_set_other:
             if other_axis is None or set_primary_axis in set_other_axis:
@@ -1310,9 +1994,9 @@ class ikManager():
                         set_other_axis.append(check_axis)
         else:
             if set_primary_axis in set_other_axis:
-                raise ValueError( u"> ikManager.{} : primary_axis와 other_axis가 서로 겹칩니다." u" primary_axis : {}, other_axis : {}".format(pre_method_name, set_primary_axis, set_other_axis))
+                raise ValueError( self.prefix_string + u"{} : primary_axis와 other_axis가 서로 겹칩니다." u" primary_axis : {}, other_axis : {}".format(pre_method_name, set_primary_axis, set_other_axis))
 
-            
+
 
         self.work_plan["joints"][joint_object].update({
             "primary_axis" : set_primary_axis,
@@ -1353,18 +2037,18 @@ class ikManager():
                     set_minus_axis = -1
         else:
             if isinstance(length, bool) or not isinstance(length, (int, float)):
-                raise ValueError(u"> ikManager.{} : length 는 int , float 만 가능합니다.".format(method_name))
+                raise ValueError(self.prefix_string + u"{} : length 는 int , float 만 가능합니다.".format(method_name))
             set_length = length
 
         self.work_plan["joints"][joint_object].update(
-            {   
+            {
                 "default_length" : set_length,
                 "minus_value" : set_minus_axis
             }
         )
 
         return set_length
-    
+
     def set_joint_node(self , joint_object , output_node_name , slider_node_name = None):
         """joint를 구동하는 데 사용할 출력 노드 이름을 등록한다.
 
@@ -1427,7 +2111,7 @@ class ikManager():
 
         for string , var in vars:
             if not isinstance(var , bool):
-                raise ValueError(u"> ikManager.{} : {} 는 bool 자료형만 입력 가능합니다." .format(method_name , string))
+                raise ValueError(self.prefix_string + u"{} : {} 는 bool 자료형만 입력 가능합니다." .format(method_name , string))
 
         data = {
             "connect_slider" : slider,
@@ -1471,7 +2155,7 @@ class ikManager():
             if attr_key == attr_name or not destination_joints:
                 continue
             if joint_uuid in (cmds.ls(destination_joints, uuid=True) or []):
-                raise ValueError( u"> ikManager.{} : {}는 이미 {} slider에 등록돼 있습니다.".format(method_name, joint_object, attr_key) )
+                raise ValueError( self.prefix_string + u"{} : {}는 이미 {} slider에 등록돼 있습니다.".format(method_name, joint_object, attr_key) )
 
         get_work_joints = self.work_plan["slider_attr_plan"][attr_name]["destination_joint"]
         if not get_work_joints or joint_uuid not in (cmds.ls(get_work_joints, uuid=True) or []):
@@ -1513,8 +2197,6 @@ class ikManager():
         self.work_plan["scale_default"] = scale_default + scale_attr
         return scale_default
 
-
-
     def set_pv_point(self , names , pos = None , pv_constraint = None):
         """PV 위치에 사용할 씬 오브젝트와 대상 IK Handle을 등록한다.
 
@@ -1553,7 +2235,7 @@ class ikManager():
                 raise ValueError(u">ikManager.{} : {}는 ikHandle 타입이어야합니다." .format(method_name , pv_constraint))
             else:
                 self.work_plan["pv_point"]["pv_constraint"] = pv_constraint
-    
+
 
         if cmds.objExists(names):
             self.work_plan["pv_point"]["name"] = names
@@ -1599,7 +2281,7 @@ class ikManager():
             self._joint_raise(joint ,method_name , True )
 
         if not self._check_joint_descendant(method_name, start_joint, end_joint):
-            raise ValueError( u"> ikManager.{} : {}는 {}의 하위 joint여야 합니다.".format(method_name, end_joint, start_joint) )
+            raise ValueError( self.prefix_string + u"{} : {}는 {}의 하위 joint여야 합니다.".format(method_name, end_joint, start_joint) )
 
         if set_type not in self.ikType:
             raise ValueError(u">ikManager.{} : set_type 는 {} 중 하나이어야합니다." .format(method_name , check_task))
@@ -1616,7 +2298,7 @@ class ikManager():
             reserved_flags = {"n", "name", "sol", "solver", "sj", "startJoint", "ee", "endEffector"}
             conflicting_flags = reserved_flags.intersection(add_flag)
             if conflicting_flags:
-                raise ValueError( u"> ikManager.{} : add_flag에서 지정할 수 없는 옵션입니다: {}".format(method_name, ", ".join(sorted(conflicting_flags))) )
+                raise ValueError( self.prefix_string + u"{} : add_flag에서 지정할 수 없는 옵션입니다: {}".format(method_name, ", ".join(sorted(conflicting_flags))) )
             ik_flag.update(add_flag)
 
 
@@ -1625,7 +2307,7 @@ class ikManager():
         ik_effector = ik_data[1]
 
         ik_work_plan = self.ik_plan.copy()
-        ik_work_plan["name"] = ik_handle 
+        ik_work_plan["name"] = ik_handle
         ik_work_plan["effector"] = ik_effector
         ik_work_plan["type"] = set_type
         ik_work_plan["start_joint" ] = start_joint
@@ -1662,12 +2344,12 @@ class ikManager():
             pos_t = cmds.xform(object_or_pos, ws=True, q=True, t=True)
         elif isinstance(object_or_pos, (list, tuple)):
             if not len(object_or_pos) == 3:
-                raise ValueError( u"> ikManager.{} : {}에는 좌표가 3개 있어야 합니다.".format(method_name, object_or_pos) )
+                raise ValueError( self.prefix_string + u"{} : {}에는 좌표가 3개 있어야 합니다.".format(method_name, object_or_pos) )
             if not all(isinstance(element, (int, float)) and not isinstance(element, bool) for element in object_or_pos):
-                raise ValueError( u"> ikManager.{} : {}의 좌표는 int 또는 float이어야 합니다.".format(method_name, object_or_pos) )
+                raise ValueError( self.prefix_string + u"{} : {}의 좌표는 int 또는 float이어야 합니다.".format(method_name, object_or_pos) )
             pos_t = object_or_pos
         elif object_or_pos is not None:
-            raise ValueError( u"> ikManager.{} : {}는 오브젝트 이름 또는 좌표 목록이어야 합니다.".format(method_name, object_or_pos) )
+            raise ValueError( self.prefix_string + u"{} : {}는 오브젝트 이름 또는 좌표 목록이어야 합니다.".format(method_name, object_or_pos) )
 
         locator = cmds.spaceLocator(n = names)[0]
 
@@ -1675,8 +2357,6 @@ class ikManager():
             cmds.xform(locator , ws =1 , t =pos_t)
 
         return locator
-
-
 
     def set_stretch_distance(self , names , start_locater , end_locater ):
         """시작 locator와 끝 locator 사이의 거리를 잴 노드를 만든다.
@@ -1723,7 +2403,7 @@ class ikManager():
             >>> manager.set_start_pv_distance('startPv_DIST', 'start_LOC', 'pv_LOC')
         """
         self._set_distance_plan("start_pv_distance", names, start_locater, end_locater)
-        
+
     def set_end_pv_distance(self , names , start_locater , end_locater ):
         """PV locator와 끝 locator 사이의 거리를 잴 노드를 만든다.
 
@@ -1781,10 +2461,10 @@ class ikManager():
                 raise ValueError(u">ikManager.{} : {} 의 요소 숫자는 3이어야 합니다." .format(method_name , varname))
             if not all( isinstance(element , (int , float)) for element in vector ) :
                 raise ValueError(u">ikManager.{} : {} 의 요소는 int , float 만 입력해야합니다." .format(method_name , varname))
-        
+
         if not isinstance(scalar , (int , float)):
             raise ValueError(u">ikManager.{} : scalar 값은 int , float 만 입력해야합니다.")
-        
+
         start_vector = om.MVector(*start_pos)
         middle_vector = om.MVector(*middle_pos)
         end_vector = om.MVector(*end_pos)
@@ -1846,7 +2526,7 @@ class ikManager():
             "attr_name" : attr_name,
             "min" : min,
             "max" : max,
-            "set_range_node" : set_range_node_name 
+            "set_range_node" : set_range_node_name
         }
 
         self.work_plan["stretch_switch_attr"].update(data)
@@ -1877,7 +2557,7 @@ class ikManager():
             >>> manager.add_pv_stretch_attr('arm_IK_CTRL', 'pvStretch', 'pvStretch_SR')
         """
         method_name = "add_pv_stretch_attr"
-        
+
         self._exist_object_raise(target , method_name ,True , True)
         self._exist_object_raise(attr_name, method_name , False , True )
         self._exist_object_raise(set_range_node_name , method_name , False , True)
@@ -1889,7 +2569,7 @@ class ikManager():
             "attr_name" : attr_name,
             "min" : min,
             "max" : max,
-            "set_range_node" : set_range_node_name 
+            "set_range_node" : set_range_node_name
         }
 
         self.work_plan["pv_stretch_attr"].update(data)
@@ -1932,7 +2612,7 @@ class ikManager():
             "attr_name" : attr_name,
             "min" : min,
             "max" : max,
-            "set_range_node" : set_range_node_name 
+            "set_range_node" : set_range_node_name
         }
 
         self.work_plan["volume_switch_attr"].update(data)
@@ -1988,7 +2668,7 @@ class ikManager():
 
                 }
             )
-        
+
         self._set_custom_attr(target , attr_name , method_name , min , max)
 
 
@@ -2020,7 +2700,7 @@ class ikManager():
             >>> manager.add_slider_attr('arm_IK_CTRL', 'elbowSlide')
             >>> manager.set_connect_slider_to_joint('elbowSlide', 'elbow_JNT')
         """
-        
+
         method_name = "add_slider_attr"
         self._exist_object_raise(target , method_name ,True , True)
         self._exist_object_raise(attr_name, method_name , False , True )
@@ -2117,9 +2797,9 @@ class ikManager():
                 item, method_name, var_string=field, check_exist=check_exist, run_print=False
             )
             if not message and not check_exist and not item.strip():
-                message = u"> ikManager.{} : {}의 노드 이름이 비어 있습니다.".format(method_name, field)
+                message = self.prefix_string + u"{} : {}의 노드 이름이 비어 있습니다.".format(method_name, field)
             elif not message and check_exist and "." not in item:
-                message = u"> ikManager.{} : {}는 Maya 속성 플러그여야 합니다.".format(method_name, field)
+                message = self.prefix_string + u"{} : {}는 Maya 속성 플러그여야 합니다.".format(method_name, field)
             if message:
                 errors.append(message)
 
@@ -2172,9 +2852,9 @@ class ikManager():
                 if key == "set_range_node":
                     # setRange는 빌드에서 만들 예정이므로 지금은 이름만 검사한다.
                     if not isinstance(value, self.string_type) or not value.strip():
-                        errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
+                        errors.append(self.prefix_string + u"{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
                 elif isinstance(value, bool) or not isinstance(value, (int, float)):
-                    errors.append(u"> ikManager.{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
+                    errors.append(self.prefix_string + u"{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
 
         string = u"\n".join(errors)
         if run_print and string:
@@ -2221,26 +2901,26 @@ class ikManager():
         if stretch_blend_node is not None:
             condition_node = core_node_data.get("condition_node")
             if not isinstance(condition_node, dict):
-                errors.append(u"> ikManager.{} : condition_node는 딕셔너리여야 합니다.".format(method_name))
+                errors.append(self.prefix_string + u"{} : condition_node는 딕셔너리여야 합니다.".format(method_name))
             else:
                 node_names.append(("condition_node.name", condition_node.get("name")))
                 operation = condition_node.get("operation")
                 if isinstance(operation, bool) or not isinstance(operation, int):
-                    errors.append(u"> ikManager.{} : condition_node.operation은 정수여야 합니다.".format(method_name))
+                    errors.append(self.prefix_string + u"{} : condition_node.operation은 정수여야 합니다.".format(method_name))
 
         # 등록된 PV 거리마다 예정 노드 이름과 실제 대상 joint를 확인한다.
         pv_stretch_data = core_node_data.get("pv_stretch_data")
         if pv_stretch_data is not None and not isinstance(pv_stretch_data, dict):
-            errors.append(u"> ikManager.{} : pv_stretch_data는 딕셔너리여야 합니다.".format(method_name))
+            errors.append(self.prefix_string + u"{} : pv_stretch_data는 딕셔너리여야 합니다.".format(method_name))
         elif pv_stretch_data:
             distance_keys = ("start_pv_distance", "end_pv_distance")
             for distance_key, data in pv_stretch_data.items():
                 label = u"pv_stretch_data.{}".format(distance_key)
                 if distance_key not in distance_keys:
-                    errors.append(u"> ikManager.{} : {}는 유효한 PV 거리 키가 아닙니다.".format(method_name, label))
+                    errors.append(self.prefix_string + u"{} : {}는 유효한 PV 거리 키가 아닙니다.".format(method_name, label))
                     continue
                 if not isinstance(data, dict):
-                    errors.append(u"> ikManager.{} : {}는 딕셔너리여야 합니다.".format(method_name, label))
+                    errors.append(self.prefix_string + u"{} : {}는 딕셔너리여야 합니다.".format(method_name, label))
                     continue
 
                 for key in ("pv_ratio_node", "pv_blend"):
@@ -2258,13 +2938,13 @@ class ikManager():
                     destination_joint not in self.work_plan["joints"] or "." in destination_joint
                     or not len(joint_paths) == 1 or not cmds.nodeType(joint_paths[0]) == "joint"
                 ):
-                    errors.append(u"> ikManager.{} : {}는 등록된 joint여야 합니다.".format(method_name, joint_label))
+                    errors.append(self.prefix_string + u"{} : {}는 등록된 joint여야 합니다.".format(method_name, joint_label))
 
         # 빌드에서 생성할 노드이므로 이름을 확인한다.
         for label, node_name in node_names:
             message = self._check_item(node_name, method_name, label, check_exist=False, run_print=False)
             if not message and not node_name.strip():
-                message = u"> ikManager.{} : {}의 노드 이름이 비어 있습니다.".format(method_name, label)
+                message = self.prefix_string + u"{} : {}의 노드 이름이 비어 있습니다.".format(method_name, label)
             if message:
                 errors.append(message)
 
@@ -2313,13 +2993,13 @@ class ikManager():
         isTotalLength = distance_data.get("joint_total_length")
         # 전체 길이는 씬 노드가 아닌 숫자다.
         if isinstance(isTotalLength, bool) or not isinstance(isTotalLength, (int, float)) or not isTotalLength >= 0:
-            errors.append(u"> ikManager.{} : joint_total_length는 0 이상의 숫자여야 합니다.".format(method_name))
+            errors.append(self.prefix_string + u"{} : joint_total_length는 0 이상의 숫자여야 합니다.".format(method_name))
 
         string = u"\n".join(errors)
         if run_print and string:
             print(string)
         return string
-    
+
     def check_slider_attr(self, run_print = True):
         """등록된 slider의 속성, 선택 매핑값, 연결 대상 joint를 검사한다.
 
@@ -2356,14 +3036,14 @@ class ikManager():
                     continue
                 if key == "set_range_node":
                     if not isinstance(value, self.string_type) or not value.strip():
-                        errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
+                        errors.append(self.prefix_string + u"{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, attr_key, key))
                 elif isinstance(value, bool) or not isinstance(value, (int, float)):
-                    errors.append(u"> ikManager.{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
+                    errors.append(self.prefix_string + u"{} : {}.{}는 숫자여야 합니다.".format(method_name, attr_key, key))
 
             # 지정된 연결 대상은 씬에 있고 작업계획에 등록된 joint여야 한다.
             destination_joints = attr_data.get("destination_joint")
             if not isinstance(destination_joints, (list, tuple)):
-                errors.append(u"> ikManager.{} : {}.destination_joint는 목록이어야 합니다.".format(method_name, attr_key))
+                errors.append(self.prefix_string + u"{} : {}.destination_joint는 목록이어야 합니다.".format(method_name, attr_key))
                 continue
             for i, joint in enumerate(destination_joints):
                 label = u"{}.destination_joint[{}]".format(attr_key, i)
@@ -2376,7 +3056,7 @@ class ikManager():
                     joint not in self.work_plan["joints"] or "." in joint
                     or not len(joint_paths) == 1 or not cmds.nodeType(joint_paths[0]) == "joint"
                 ):
-                    errors.append(u"> ikManager.{} : {}는 등록된 joint여야 합니다.".format(method_name, label))
+                    errors.append(self.prefix_string + u"{} : {}는 등록된 joint여야 합니다.".format(method_name, label))
 
         string = u"\n".join(errors)
         if run_print and string:
@@ -2402,7 +3082,7 @@ class ikManager():
 
         # joint가 하나도 없으면 먼저 등록이 필요하다는 메시지를 남긴다.
         if not joints:
-            errors.append(u"> ikManager.{} : 작업계획에 joint가 없습니다.".format(method_name))
+            errors.append(self.prefix_string + u"{} : 작업계획에 joint가 없습니다.".format(method_name))
 
         for joint_object, joint_data in joints.items():
             # 노드가 씬에 있고, 이름으로 정확히 하나의 joint를 찾을 수 있어야 한다.
@@ -2412,42 +3092,42 @@ class ikManager():
             else:
                 joint_paths = cmds.ls(joint_object, long=True, objectsOnly=True) or []
                 if "." in joint_object or not len(joint_paths) == 1 or not cmds.nodeType(joint_paths[0]) == "joint":
-                    errors.append(u"> ikManager.{} : {}는 하나의 joint여야 합니다.".format(method_name, joint_object))
+                    errors.append(self.prefix_string + u"{} : {}는 하나의 joint여야 합니다.".format(method_name, joint_object))
 
             if not joint_data.get("name") == joint_object:
-                errors.append(u"> ikManager.{} : {}.name이 등록 이름과 일치해야 합니다.".format(method_name, joint_object))
+                errors.append(self.prefix_string + u"{} : {}.name이 등록 이름과 일치해야 합니다.".format(method_name, joint_object))
 
             # 보조 축은 생략할 수 있다. 지정한 경우에는 주축과 다른 두 축이어야 한다.
             primary_axis = joint_data.get("primary_axis")
             other_axis = joint_data.get("other_axis")
             if primary_axis not in self.axis:
-                errors.append(u"> ikManager.{} : {}.primary_axis는 X, Y, Z 중 하나여야 합니다.".format(method_name, joint_object))
+                errors.append(self.prefix_string + u"{} : {}.primary_axis는 X, Y, Z 중 하나여야 합니다.".format(method_name, joint_object))
 
             if not isinstance(other_axis, (list, tuple)):
-                errors.append(u"> ikManager.{} : {}.other_axis는 목록이어야 합니다.".format(method_name, joint_object))
+                errors.append(self.prefix_string + u"{} : {}.other_axis는 목록이어야 합니다.".format(method_name, joint_object))
             elif other_axis:
                 if not len(other_axis) == 2 or any(axis not in self.axis for axis in other_axis):
-                    errors.append(u"> ikManager.{} : {}.other_axis에는 축 두 개가 필요합니다.".format(method_name, joint_object))
+                    errors.append(self.prefix_string + u"{} : {}.other_axis에는 축 두 개가 필요합니다.".format(method_name, joint_object))
                 elif primary_axis in self.axis and not len({axis.upper() for axis in tuple(other_axis) + (primary_axis,)}) == 3:
-                    errors.append(u"> ikManager.{} : {}의 주축과 보조 축은 서로 달라야 합니다.".format(method_name, joint_object))
+                    errors.append(self.prefix_string + u"{} : {}의 주축과 보조 축은 서로 달라야 합니다.".format(method_name, joint_object))
 
             # 말단 joint의 길이 0도 유효하다. 방향은 minus_value에 따로 저장한다.
             default_length = joint_data.get("default_length")
             minus_value = joint_data.get("minus_value")
             if isinstance(default_length, bool) or not isinstance(default_length, (int, float)) or not default_length >= 0:
-                errors.append(u"> ikManager.{} : {}.default_length는 0 이상의 숫자여야 합니다.".format(method_name, joint_object))
+                errors.append(self.prefix_string + u"{} : {}.default_length는 0 이상의 숫자여야 합니다.".format(method_name, joint_object))
             if isinstance(minus_value, bool) or minus_value not in (-1, 1):
-                errors.append(u"> ikManager.{} : {}.minus_value는 -1 또는 1이어야 합니다.".format(method_name, joint_object))
+                errors.append(self.prefix_string + u"{} : {}.minus_value는 -1 또는 1이어야 합니다.".format(method_name, joint_object))
 
             for key in ("connect_stretch", "connect_volume", "connect_slider"):
                 if not isinstance(joint_data.get(key), bool):
-                    errors.append(u"> ikManager.{} : {}.{}는 bool이어야 합니다.".format(method_name, joint_object, key))
+                    errors.append(self.prefix_string + u"{} : {}.{}는 bool이어야 합니다.".format(method_name, joint_object, key))
 
             # 출력 노드는 나중에 만들므로, 지정한 경우 이름만 검사한다.
             for key in ("output_node", "slider_add_node"):
                 node_name = joint_data.get(key)
                 if node_name is not None and (not isinstance(node_name, self.string_type) or not node_name.strip()):
-                    errors.append(u"> ikManager.{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, joint_object, key))
+                    errors.append(self.prefix_string + u"{} : {}.{}는 노드 이름이어야 합니다.".format(method_name, joint_object, key))
 
         # 오류를 한 줄씩 모아 반환하고, 요청된 경우에만 콘솔에 출력한다.
         string = u"\n".join(errors)
@@ -2476,7 +3156,7 @@ class ikManager():
             # 속성 이름을 거르고, 하나의 transform 노드인지 확인한다.
             ctrl_paths = cmds.ls(ctrl, long=True, objectsOnly=True) or []
             if "." in ctrl or not len(ctrl_paths) == 1 or not cmds.objectType(ctrl_paths[0], isAType="transform"):
-                string = u"> ikManager.{} : ctrl은 하나의 transform이어야 합니다.".format(method_name)
+                string = self.prefix_string + u"{} : ctrl은 하나의 transform이어야 합니다.".format(method_name)
 
         if run_print and string:
             print(string)
@@ -2504,7 +3184,7 @@ class ikManager():
             ik_type = ik_data.get("type")
             if ik_type not in self.ikType:
                 errors.append(
-                    u"> ikManager.{} : {}의 solver {}는 {} 중 하나여야 합니다."
+                    self.prefix_string + u"{} : {}의 solver {}는 {} 중 하나여야 합니다."
                     .format(method_name, ik_handle, ik_type, self.ikType)
                 )
 
@@ -2521,7 +3201,7 @@ class ikManager():
                     continue
                 node_paths = cmds.ls(item, long=True, objectsOnly=True) or []
                 if "." in item or not len(node_paths) == 1 or not cmds.nodeType(node_paths[0]) == node_type:
-                    errors.append(u"> ikManager.{} : {}는 하나의 {} 노드를 가리켜야 합니다.".format(method_name, label, node_type))
+                    errors.append(self.prefix_string + u"{} : {}는 하나의 {} 노드를 가리켜야 합니다.".format(method_name, label, node_type))
 
         pv = pv_data.get("name")
         pv_constraint = pv_data.get("pv_constraint")
@@ -2544,12 +3224,12 @@ class ikManager():
                 pv_paths = cmds.ls(pv_constraint, long=True, objectsOnly=True) or []
                 if "." in pv_constraint or not len(pv_paths) == 1 or not cmds.nodeType(pv_paths[0]) == "ikHandle":
                     errors.append(
-                        u"> ikManager.{} : {}는 하나의 ikHandle을 가리켜야 합니다."
+                        self.prefix_string + u"{} : {}는 하나의 ikHandle을 가리켜야 합니다."
                         .format(method_name, pv_constraint)
                     )
                 elif not cmds.ikHandle(pv_paths[0], query=True, solver=True) == "ikRPsolver":
                     errors.append(
-                        u"> ikManager.{} : PV 대상 {}는 ikRPsolver를 사용해야 합니다."
+                        self.prefix_string + u"{} : PV 대상 {}는 ikRPsolver를 사용해야 합니다."
                         .format(method_name, pv_constraint)
                     )
 
@@ -2572,11 +3252,11 @@ class ikManager():
 
         if string:
             raise ValueError(string)
-        
+
         total_length = self.work_plan["distance"].get("joint_total_length")
         if core_node_data.get("scaling_node") and total_length is None:
             raise ValueError(u"> ikManager : {} total_length 값이 None 입니다." .format(method_name))
-        
+
         distance_node = self.work_plan["distance"]["stretch_distance"].get("name")
         if core_node_data.get("ratio_node") and distance_node is None:
             raise ValueError(u"> ikManager : {} stretch_distance 이 None 입니다.".format(method_name))
@@ -2585,8 +3265,8 @@ class ikManager():
         for distance_key in is_pv_stretch_data:
             pv_distance_node = self.work_plan["distance"][distance_key].get("name")
             if not pv_distance_node or not cmds.objExists(pv_distance_node + ".distance"):
-                raise ValueError( u"> ikManager.{} : {}의 거리 노드가 없습니다.".format(method_name, distance_key) )
-        
+                raise ValueError( self.prefix_string + u"{} : {}의 거리 노드가 없습니다.".format(method_name, distance_key) )
+
         scaling_node = None
         ratio_node = None
         condition_node = None
@@ -2598,7 +3278,7 @@ class ikManager():
         pv_stretch_data = None
         #----------------------------------------------------------scaling
         scale_default = self.work_plan.get("scale_default")
-        
+
         if core_node_data.get("scaling_node") and scale_default and total_length:
             scaling_node = core_node_data.get("scaling_node")
             set_scaling_data = {
@@ -2610,10 +3290,10 @@ class ikManager():
 
             if cmds.objExists(scaling_node):
                 if not self._exist_node(scaling_node, "multiplyDivide"):
-                    raise ValueError( u"> ikManager.{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, scaling_node)  )
+                    raise ValueError( self.prefix_string + u"{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, scaling_node)  )
                 for planned_source, input_attr in cnt_scaling_data:
                     if not cmds.objExists(planned_source):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                 # 작업계획이 관리하는 연결을 해제하고 아래에서 다시 연결한다.
                 break_result = self._break_connect_node(
                     scaling_node,
@@ -2657,10 +3337,10 @@ class ikManager():
 
             if cmds.objExists(ratio_node):
                 if not self._exist_node(ratio_node, "multiplyDivide"):
-                    raise ValueError( u"> ikManager.{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, ratio_node) )
+                    raise ValueError( self.prefix_string + u"{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, ratio_node) )
                 for planned_source, input_attr in cnt_ratio_data:
                     if not cmds.objExists(planned_source):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                 break_result = self._break_connect_node(
                     ratio_node,
                     method_name,
@@ -2708,10 +3388,10 @@ class ikManager():
 
             if cmds.objExists(condition_node):
                 if not self._exist_node(condition_node, "condition"):
-                    raise ValueError( u"> ikManager.{} : {}는 condition 노드여야 합니다.".format(method_name, condition_node) )
+                    raise ValueError( self.prefix_string + u"{} : {}는 condition 노드여야 합니다.".format(method_name, condition_node) )
                 for planned_source, input_attr in cnt_condition_data:
                     if not cmds.objExists(planned_source):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                 break_result = self._break_connect_node(
                     condition_node,
                     method_name,
@@ -2757,10 +3437,10 @@ class ikManager():
 
             if cmds.objExists(stretch_blend_node):
                 if not self._exist_node(stretch_blend_node, "blendColors"):
-                    raise ValueError( u"> ikManager.{} : {}는 blendColors 노드여야 합니다.".format(method_name, stretch_blend_node) )
+                    raise ValueError( self.prefix_string + u"{} : {}는 blendColors 노드여야 합니다.".format(method_name, stretch_blend_node) )
                 for planned_source, input_attr in cnt_stretch_blend_data:
                     if not cmds.objExists(planned_source):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                 break_result = self._break_connect_node(
                     stretch_blend_node,
                     method_name,
@@ -2798,7 +3478,7 @@ class ikManager():
                     source_input = condition_node + ".outColorR"
                 if stretch_blend_node:
                     source_input = stretch_blend_node + ".outputR"
-                
+
                 #-----------------------------------------------------------volume divide
 
 
@@ -2815,10 +3495,10 @@ class ikManager():
 
                     if cmds.objExists(volume_divide_node):
                         if not self._exist_node(volume_divide_node, "multiplyDivide"):
-                            raise ValueError( u"> ikManager.{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, volume_divide_node) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, volume_divide_node) )
                         for planned_source, input_attr in cnt_volume_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         break_result = self._break_connect_node(
                             volume_divide_node,
                             method_name,
@@ -2859,10 +3539,10 @@ class ikManager():
 
                     if cmds.objExists(volume_power_node):
                         if not self._exist_node(volume_power_node, "multiplyDivide"):
-                            raise ValueError( u"> ikManager.{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, volume_power_node) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, volume_power_node) )
                         for planned_source, input_attr in cnt_volume_power_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         break_result = self._break_connect_node(
                             volume_power_node,
                             method_name,
@@ -2905,10 +3585,10 @@ class ikManager():
 
                     if cmds.objExists(volume_blend_node):
                         if not self._exist_node(volume_blend_node, "blendColors"):
-                            raise ValueError( u"> ikManager.{} : {}는 blendColors 노드여야 합니다.".format(method_name, volume_blend_node) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 blendColors 노드여야 합니다.".format(method_name, volume_blend_node) )
                         for planned_source, input_attr in cnt_blend_node_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         break_result = self._break_connect_node(
                             volume_blend_node,
                             method_name,
@@ -2945,10 +3625,10 @@ class ikManager():
 
                     if cmds.objExists(volume_offset_node):
                         if cmds.nodeType(volume_offset_node) not in ("addDoubleLinear", "addDL"):
-                            raise ValueError( u"> ikManager.{} : {}는 addDoubleLinear 노드여야 합니다.".format(method_name, volume_offset_node) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 addDoubleLinear 노드여야 합니다.".format(method_name, volume_offset_node) )
                         for planned_source, input_attr in cnt_volume_offset_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         break_result = self._break_connect_node(
                             volume_offset_node,
                             method_name,
@@ -2980,13 +3660,13 @@ class ikManager():
                 pv_blend = data.get("pv_blend")
                 pv_scaleDefault = data.get("pv_scaleDefault")
                 destination_joint = data.get("destination_joint")
-                
+
                 #-----------------------------------------------------------pv scaling
                 if pv_scaleDefault:
                     # 날짜 (26-12-10): PV 보정 기준 길이를 대상 joint의 저장된 길이로 설정한다.
                     getlength = self.work_plan["joints"][destination_joint].get("default_length")
                     if isinstance(getlength, bool) or not isinstance(getlength, (int, float)) or not getlength > 0:
-                        raise ValueError( u"> ikManager.{} : {}의 default_length는 0보다 커야 합니다.".format(method_name, destination_joint) )
+                        raise ValueError( self.prefix_string + u"{} : {}의 default_length는 0보다 커야 합니다.".format(method_name, destination_joint) )
 
                     cnt_scaling_data = []
                     set_scaling_data = {
@@ -2998,14 +3678,14 @@ class ikManager():
                         cnt_scaling_data.append((is_scaleDefault , "input2X"))
                         scale_value = cmds.getAttr(is_scaleDefault)
                         if scale_value == 0:
-                            raise ValueError( u"> ikManager.{} : {} 값이 0입니다.".format(method_name, is_scaleDefault))
+                            raise ValueError( self.prefix_string + u"{} : {} 값이 0입니다.".format(method_name, is_scaleDefault))
 
                     if cmds.objExists(pv_scaleDefault):
                         if not self._exist_node(pv_scaleDefault, "multiplyDivide"):
-                            raise ValueError( u"> ikManager.{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, pv_scaleDefault) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, pv_scaleDefault) )
                         for planned_source, input_attr in cnt_scaling_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         break_result = self._break_connect_node(
                             pv_scaleDefault,
                             method_name,
@@ -3041,21 +3721,21 @@ class ikManager():
                     set_value_dict = {"operation" : {"value" : 2} }
                     if distance_key:
                         cnt_pv_ratio_data.append (
-                             (self.work_plan["distance"][distance_key]["name"] + ".distance", "input1X")  
+                             (self.work_plan["distance"][distance_key]["name"] + ".distance", "input1X")
                         )
                     if pv_scaleDefault and cmds.objExists(pv_scaleDefault):
                         cnt_pv_ratio_data.append(
                             (pv_scaleDefault + ".outputX" , "input2X")
                         )
-                    
+
 
 
                     if cmds.objExists(pv_ratio_node):
                         if not self._exist_node(pv_ratio_node, "multiplyDivide"):
-                            raise ValueError( u"> ikManager.{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, pv_ratio_node) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 multiplyDivide 노드여야 합니다.".format(method_name, pv_ratio_node) )
                         for planned_source, input_attr in cnt_pv_ratio_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         break_result = self._break_connect_node(
                             pv_ratio_node,
                             method_name,
@@ -3083,7 +3763,7 @@ class ikManager():
                             set_value_dict=set_value_dict,
                             cnt_source_list=cnt_pv_ratio_data,
                         )
-                #-----------------------------------------------------------pv stretch blend 
+                #-----------------------------------------------------------pv stretch blend
                 if pv_blend:
                     cnt_pv_blend_data = []
                     if pv_ratio_node:
@@ -3096,9 +3776,9 @@ class ikManager():
                             source_input = condition_node + ".outColorR"
                         if stretch_blend_node:
                             source_input = stretch_blend_node + ".outputR"
-                        
+
                         cnt_pv_blend_data.append( (source_input , "color2R") )
-                    
+
                     set_pv_blend_data = {
                         "color1R": {"value" : 1},
                         "color2R": {"value" : 1},
@@ -3107,10 +3787,10 @@ class ikManager():
 
                     if cmds.objExists(pv_blend):
                         if not self._exist_node(pv_blend, "blendColors"):
-                            raise ValueError( u"> ikManager.{} : {}는 blendColors 노드여야 합니다.".format(method_name, pv_blend) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 blendColors 노드여야 합니다.".format(method_name, pv_blend) )
                         for planned_source, input_attr in cnt_pv_blend_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         break_result = self._break_connect_node(
                             pv_blend,
                             method_name,
@@ -3138,7 +3818,6 @@ class ikManager():
                             set_value_dict=set_pv_blend_data,
                             cnt_source_list=cnt_pv_blend_data,
                         )
-
 
     def build_cnt_attr(self):
         method_name = "build_cnt_attr"
@@ -3183,7 +3862,7 @@ class ikManager():
             pv_stretch_attr_name = pv_stretch_attr_data.get("attr_name")
             pv_stretch_attr_object = pv_stretch_attr_data.get("object")
 
-        
+
         stretch_switch_setRange= None
         volume_switch_setRange= None
         pv_stretch_setRange= None
@@ -3202,11 +3881,11 @@ class ikManager():
                 "maxX" : {"value" : 1}
             }
             if self.work_plan["core_node"].get("stretch_blend_node"):
-                cnt_destination_stretch_switch_data.append( 
+                cnt_destination_stretch_switch_data.append(
                     ( "outValueX"  , self.work_plan["core_node"].get("stretch_blend_node") + ".blender"  )
 
                  )
-                
+
             if stretch_switch_attr_data.get("min") is not None:
                 set_stretch_switch_data["oldMinX"] = {"value" : stretch_switch_attr_data.get("min")}
             if stretch_switch_attr_data.get("max") is not None:
@@ -3216,13 +3895,13 @@ class ikManager():
 
             if stretch_switch_setRange and cmds.objExists(stretch_switch_setRange):
                 if not self._exist_node(stretch_switch_setRange, "setRange"):
-                    raise ValueError( u"> ikManager.{} : {}는 setRange 노드여야 합니다.".format(method_name, stretch_switch_setRange) )
+                    raise ValueError( self.prefix_string + u"{} : {}는 setRange 노드여야 합니다.".format(method_name, stretch_switch_setRange) )
                 for planned_source, input_attr in cnt_source_stretch_switch_data:
                     if not cmds.objExists(planned_source):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                 for output_attr, planned_destination in cnt_destination_stretch_switch_data:
                     if not cmds.objExists(planned_destination):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
                 break_result = self._break_connect_node(
                     stretch_switch_setRange,
                     method_name,
@@ -3277,13 +3956,13 @@ class ikManager():
 
             if volume_switch_setRange and cmds.objExists(volume_switch_setRange):
                 if not self._exist_node(volume_switch_setRange, "setRange"):
-                    raise ValueError(u"> ikManager.{} : {}는 setRange 노드여야 합니다.".format(method_name, volume_switch_setRange))
+                    raise ValueError(self.prefix_string + u"{} : {}는 setRange 노드여야 합니다.".format(method_name, volume_switch_setRange))
                 for planned_source, input_attr in cnt_source_volume_switch_data:
                     if not cmds.objExists(planned_source):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                 for output_attr, planned_destination in cnt_destination_volume_switch_data:
                     if not cmds.objExists(planned_destination):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
                 break_result = self._break_connect_node(
                     volume_switch_setRange,
                     method_name,
@@ -3337,13 +4016,13 @@ class ikManager():
 
             if pv_stretch_setRange and cmds.objExists(pv_stretch_setRange):
                 if not self._exist_node(pv_stretch_setRange, "setRange"):
-                    raise ValueError( u"> ikManager.{} : {}는 setRange 노드여야 합니다.".format(method_name, pv_stretch_setRange) )
+                    raise ValueError( self.prefix_string + u"{} : {}는 setRange 노드여야 합니다.".format(method_name, pv_stretch_setRange) )
                 for planned_source, input_attr in cnt_source_pv_stretch_data:
                     if not cmds.objExists(planned_source):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                 for output_attr, planned_destination in cnt_destination_pv_stretch_data:
                     if not cmds.objExists(planned_destination):
-                        raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
+                        raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
                 break_result = self._break_connect_node(
                     pv_stretch_setRange,
                     method_name,
@@ -3409,13 +4088,13 @@ class ikManager():
 
                         if cmds.objExists(setRange):
                             if not self._exist_node(setRange, "setRange"):
-                                raise ValueError( u"> ikManager.{} : {}는 setRange 노드여야 합니다.".format(method_name, setRange) )
+                                raise ValueError( self.prefix_string + u"{} : {}는 setRange 노드여야 합니다.".format(method_name, setRange) )
                             for planned_source, input_attr in cnt_source_volume_offset_data:
                                 if not cmds.objExists(planned_source):
-                                    raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                    raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                             for output_attr, planned_destination in cnt_destination_volume_offset_data:
                                 if not cmds.objExists(planned_destination):
-                                    raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
+                                    raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
                             break_result = self._break_connect_node(
                                 setRange,
                                 method_name,
@@ -3465,7 +4144,7 @@ class ikManager():
                 source_plug = slider_object + "." + slider_attr
                 if not cmds.objExists(source_plug):
                     continue
-                
+
 
                 slider_setRange = slider_plan_data.get("set_range_node")
                 slider_minValue = slider_plan_data.get("min")
@@ -3480,7 +4159,7 @@ class ikManager():
                         Jnt for Jnt in slider_destination_joints if Jnt in joint_data
                     ]
                     #slider_destination_nodes =[
-                    #    joint_data[Jnt].get("slider_add_node") for Jnt in slider_destination_joints if all(joint_data[Jnt].get("slider_add_node"), cmds.objExists(joint_data[Jnt].get("slider_add_node")) ) 
+                    #    joint_data[Jnt].get("slider_add_node") for Jnt in slider_destination_joints if all(joint_data[Jnt].get("slider_add_node"), cmds.objExists(joint_data[Jnt].get("slider_add_node")) )
                     #]
 
                     for Jnt in slider_destination_joints:
@@ -3518,13 +4197,13 @@ class ikManager():
 
                     if cmds.objExists(slider_add_setRange):
                         if not self._exist_node(slider_add_setRange, "setRange"):
-                            raise ValueError( u"> ikManager.{} : {}는 setRange 노드여야 합니다.".format(method_name, slider_add_setRange) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 setRange 노드여야 합니다.".format(method_name, slider_add_setRange) )
                         for planned_source, input_attr in cnt_slider_source_data:
                             if not cmds.objExists(planned_source):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_source))
                         for output_attr, planned_destination in cnt_slider_destination_data:
                             if not cmds.objExists(planned_destination):
-                                raise ValueError(u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
+                                raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, planned_destination))
                         break_result = self._break_connect_node(
                             slider_add_setRange,
                             method_name,
@@ -3568,8 +4247,6 @@ class ikManager():
                             f =1
                         )
 
-
-
     def build_cnt_joint(self):
         method = "build_cnt_joint"
         errors = [
@@ -3595,7 +4272,7 @@ class ikManager():
             slider_node = data.get("slider_add_node")
 
             check_connect_slider = data.get("connect_slider")
-            check_connect_stretch = data.get("connect_stretch") 
+            check_connect_stretch = data.get("connect_stretch")
             check_connect_volume = data.get("connect_volume")
 
             apply_translate_attr = Jnt + ".translate{}".format(primary_axis)
@@ -3625,7 +4302,7 @@ class ikManager():
                         source_node = node + attr
                         break
                 if not source_node:
-                    raise ValueError( u"> ikManager.{} : {}에 연결할 stretch 소스가 없습니다.".format(method, Jnt) )
+                    raise ValueError( self.prefix_string + u"{} : {}에 연결할 stretch 소스가 없습니다.".format(method, Jnt) )
 
             # 날짜 (26-12-10): 옵션을 끌 때 기존 작업계획의 연결만 해제한다.
             volume_connect_task = [
@@ -3681,7 +4358,7 @@ class ikManager():
                 # 날짜 (26-12-10): 같은 이름의 다른 타입 노드가 있으면 중복 생성하지 않고 중단한다.
                 if cmds.objExists(slider_node):
                     if cmds.nodeType(slider_node) not in ("addDoubleLinear", "addDL"):
-                        raise ValueError( u"> ikManager.{} : {}는 addDoubleLinear 노드여야 합니다.".format(method, slider_node) )
+                        raise ValueError( self.prefix_string + u"{} : {}는 addDoubleLinear 노드여야 합니다.".format(method, slider_node) )
                     self._break_connect_node(
                         node = slider_node,
                         method_name= method,
@@ -3744,13 +4421,13 @@ class ikManager():
                     if check_connect_slider and slider_node and cmds.objExists(slider_node + ".output"):
                         source_plug = slider_node + ".output"
                     if not source_plug:
-                        raise ValueError( u"> ikManager.{} : {}에 연결할 출력 소스가 없습니다.".format(method, Jnt) )
+                        raise ValueError( self.prefix_string + u"{} : {}에 연결할 출력 소스가 없습니다.".format(method, Jnt) )
                     cnt_connect_data.append(
                         (source_plug , "input1")
                     )
                     if cmds.objExists(output_node):
                         if cmds.nodeType(output_node) not in ("multDoubleLinear", "multDL"):
-                            raise ValueError( u"> ikManager.{} : {}는 multDoubleLinear 노드여야 합니다.".format(method, output_node) )
+                            raise ValueError( self.prefix_string + u"{} : {}는 multDoubleLinear 노드여야 합니다.".format(method, output_node) )
                         self._break_connect_node(
                             node = output_node,
                             method_name= method,
@@ -3803,368 +4480,21 @@ class ikManager():
                 if connect_result["error"]:
                     raise RuntimeError(u"\n".join(connect_result["error"]))
 
-            
-
-                
-                    
-                
 
 
-                    
+
+
+
+
+
+
 
     #------------------------------------------------------------------------helper
-    def _exist_node(self, item, node_type=None):
-        exist = cmds.objExists(item)
-        if exist and isinstance(node_type, self.string_type):
-            return cmds.nodeType(item) == node_type
-        return exist
 
-    def _break_connect_node(self, node, method_name, brk_sources_list=None,
-                            brk_destionation_list=None):
-        """지정한 Maya 노드의 입력 및 출력 연결을 해제한다.
 
-        지정한 노드의 속성을 기준으로 들어오는 연결과 나가는 연결을 각각
-        해제할 수 있다. 속성 이름 앞에는 node가 자동으로 붙으며, 외부
-        플러그는 "노드이름.속성" 형식으로 전달한다.
 
-        Args:
-            node (str): 연결을 해제할 기준 노드. 이름이 중복되면 전체 경로로 지정한다.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            brk_sources_list (list, optional): (외부 출력 플러그, 기준 노드의 입력 속성)
-                쌍의 목록. 외부 출력 플러그를 None으로 지정하면 해당 입력 속성에
-                연결된 소스를 찾아 해제한다.
-            brk_destionation_list (list, optional): (기준 노드의 출력 속성, 외부 입력 플러그)
-                쌍의 목록. 외부 입력 플러그를 None으로 지정하면 해당 출력 속성에
-                연결된 모든 대상을 찾아 해제한다.
 
-        Returns:
-            dict: 노드 이름(name), 노드 타입(node_type), 해제에 성공한 외부
-                출력 플러그 목록(break_sources), 외부 입력 플러그 목록
-                (braek_destinations), 오류 메시지 목록(error).
 
-        Raises:
-            ValueError: 노드 이름이 유효하지 않거나 노드를 하나로 찾을 수 없을 때,
-                또는 연결 목록이 list 자료형이 아닐 때.
-
-        Examples:
-            1. 특정 입력 및 출력 연결만 해제한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[("rig_CTRL.scaleX", "input2X")],
-                    brk_destionation_list=[("outputX", "arm_JNT.translateX")]
-                )
-
-            위 연결들이 존재하여 정상적으로 해제되면 반환값은 다음과 같다.
-
-                {
-                    "name": "arm_length_md",
-                    "node_type": "multiplyDivide",
-                    "break_sources": ["rig_CTRL.scaleX"],
-                    "braek_destinations": ["arm_JNT.translateX"],
-                    "error": []
-                }
-
-            2. 외부 플러그 이름을 모를 때 해당 속성의 연결을 자동으로 찾아 해제한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[(None, "input1X"), (None, "input2X")],
-                    brk_destionation_list=[("outputX", None)]
-                )
-
-            input1X, input2X의 입력 연결과 outputX의 모든 출력 연결을 해제한다.
-            지정하지 않은 속성의 연결은 유지한다.
-
-            3. 입력 연결만 해제하고 출력 연결은 유지한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[(None, "input2X")],
-                    brk_destionation_list=None
-                )
-
-            arm_length_md.input2X에 들어오는 연결을 찾아 해제한다.
-
-            4. 출력 연결만 해제하고 입력 연결은 유지한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=None,
-                    brk_destionation_list=[("outputX", None)]
-                )
-
-            arm_length_md.outputX에서 나가는 모든 연결을 해제한다.
-
-            5. 입력과 출력 목록을 모두 None으로 지정한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=None,
-                    brk_destionation_list=None
-                )
-
-            노드 정보만 반환하며 어떠한 연결도 해제하지 않는다.
-
-        연결 목록 자체가 None 또는 빈 리스트이면 해당 방향은 처리하지 않는다.
-        튜플 안의 None은 외부 플러그 위치에만 사용한다.
-        자동 탐색 시 연결이 없으면 건너뛴다. 항목별 검증이나 해제에 실패하면
-        error에 기록하고 다음 항목을 계속 처리한다.
-        """
-        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
-            raise ValueError( u"> ikManager.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
-
-        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
-        if not len(node_matches) == 1:
-            raise ValueError( u"> ikManager.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
-
-        for arg_name, items in (
-            ("brk_sources_list", brk_sources_list),
-            ("brk_destionation_list", brk_destionation_list),
-        ):
-            if items is not None and not isinstance(items, list):
-                raise ValueError( u"> ikManager.{} : {}는 list 자료형이어야 합니다.".format(method_name, arg_name) )
-
-        node = node_matches[0]
-        print_result = {
-            "name": node,
-            "node_type": cmds.nodeType(node),
-            "break_sources": [],
-            "braek_destinations": [],
-            "error": [],
-        }
-
-        def _exist_dot(item):
-            return isinstance(item, self.string_type) and "." in item
-
-        def record_error(error):
-            message = u"> ikManager.{} : 오류 내용 {}".format(method_name, error)
-            print_result["error"].append(message)
-
-        for source_item in brk_sources_list or []:
-            try:
-                if not isinstance(source_item, (tuple, list)) or not len(source_item) == 2:
-                    raise ValueError( u"brk_sources_list : {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
-                source_plug, node_attr = source_item
-                node_plug = "{}.{}".format(node, node_attr)
-                if not cmds.objExists(node_plug):
-                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
-
-                if source_plug is None:
-                    break_sources = cmds.listConnections(node_plug, s=True, d=False, p=True) or []
-                elif _exist_dot(source_plug) and cmds.objExists(source_plug):
-                    break_sources = [source_plug]
-                else:
-                    raise ValueError(u"{}는 유효한 외부 출력 플러그가 아닙니다.".format(source_plug))
-            except (RuntimeError, TypeError, ValueError) as error:
-                record_error(error)
-                continue
-
-            for break_source in break_sources:
-                try:
-                    cmds.disconnectAttr(break_source, node_plug)
-                except RuntimeError as error:
-                    record_error(error)
-                else:
-                    print_result["break_sources"].append(break_source)
-
-        for destination_item in brk_destionation_list or []:
-            try:
-                if not isinstance(destination_item, (tuple, list)) or not len(destination_item) == 2:
-                    raise ValueError( u"brk_destionation_list : {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
-                node_attr, destination_plug = destination_item
-                node_plug = "{}.{}".format(node, node_attr)
-                if not cmds.objExists(node_plug):
-                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
-
-                if destination_plug is None:
-                    break_destionations = cmds.listConnections(node_plug, s=False, d=True, p=True) or []
-                elif _exist_dot(destination_plug) and cmds.objExists(destination_plug):
-                    break_destionations = [destination_plug]
-                else:
-                    raise ValueError(u"{}는 유효한 외부 입력 플러그가 아닙니다.".format(destination_plug))
-            except (RuntimeError, TypeError, ValueError) as error:
-                record_error(error)
-                continue
-
-            for break_destionation in break_destionations:
-                try:
-                    cmds.disconnectAttr(node_plug, break_destionation)
-                except RuntimeError as error:
-                    record_error(error)
-                else:
-                    print_result["braek_destinations"].append(break_destionation)
-
-        return print_result
-
-            
-            
-    
-    def _set_attr_connect_node(self, node, method_name, set_value_dict=None,
-                               cnt_source_list=None, cnt_destination_list=None):
-        """기존 Maya 노드의 속성값을 설정하고 입력과 출력을 연결한다.
-
-        속성값, 입력 연결, 출력 연결 순서로 작업한다. 연결할 때 대상 속성에
-        기존 입력이 있으면 새 입력으로 교체한다. 개별 작업이 실패하면
-        오류를 결과에 남기고 다음 항목을 처리한다.
-
-        Args:
-            node (str): 씬에 존재하는 노드 이름. 이름이 겹치면 전체 경로를 전달한다.
-            method_name (str): 오류 메시지에 표시할 호출자 이름.
-            set_value_dict (dict, optional): 이 노드의 속성 이름을 키로 쓴다.
-                각 값은 {"value": 값}이고 Maya 타입이 필요하면 "type"을 추가한다.
-                예를 들어 {"input1": {"value": (1, 2, 3), "type": "float3"}}.
-            cnt_source_list (list, optional): (외부 출력 플러그, 이 노드 입력 속성)
-                쌍의 목록. 예를 들어 [("rig_CTRL.scaleX", "input2X")].
-            cnt_destination_list (list, optional): (이 노드 출력 속성, 외부 입력 플러그)
-                쌍의 목록. 예를 들어 [("outputX", "arm_JNT.translateX")].
-
-        Returns:
-            tuple: (node, print_result). 결과에는 노드 이름과 타입, 설정한 값,
-                입력과 출력 연결, 오류 목록이 들어 있다. sources와 destinations는
-                출발 플러그마다 연결에 성공한 대상 플러그를 리스트로 기록한다.
-                연결 요청이 없어도 같은 형식으로 반환한다.
-
-        Raises:
-            ValueError: node가 씬에 있는 노드 하나를 가리키지 않을 때.
-            TypeError: 속성 설정 계획이 딕셔너리가 아니거나 연결 계획이 목록이 아닐 때.
-        """
-        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
-            raise ValueError( u"> ikManager.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
-        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
-        if not len(node_matches) == 1:
-            raise ValueError( u"> ikManager.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
-        self._validate_attr_connect_options(method_name, set_value_dict, cnt_source_list, cnt_destination_list)
-
-        print_result = {
-            "name": node,
-            "node_type": cmds.nodeType(node_matches[0]),
-            "set_attr": {},
-            "sources": {},
-            "destinations": {},
-            "error": [],
-        }
-        compound_types = (
-            "double2", "double3",
-            "float2", "float3",
-            "long2", "long3",
-            "short2", "short3",
-        )
-
-        def record_error(error):
-            message = u"> ikManager.{} : 오류 내용 {}".format(method_name, error)
-            print(message)
-            print_result["error"].append(message)
-
-        # 속성값을 먼저 설정해 연결 전의 초기값을 지정한다.
-        for input_attr, attr_data in (set_value_dict or {}).items():
-            try:
-                if not isinstance(attr_data, dict):
-                    raise TypeError(u"{} : dict 자료형이어야 합니다.".format(input_attr))
-                if "value" not in attr_data:
-                    raise ValueError(u"{} : value가 정의되지 않았습니다.".format(input_attr))
-
-                set_value = attr_data["value"]
-                set_type = attr_data.get("type")
-                flags = {"type": set_type} if set_type else {}
-                key_data = "{}.{}".format(node, input_attr)
-                if set_type in compound_types:
-                    cmds.setAttr(key_data, *set_value, **flags)
-                else:
-                    cmds.setAttr(key_data, set_value, **flags)
-                print_result["set_attr"][key_data] = set_value
-            except Exception as error:
-                record_error(error)
-
-        # 외부 출력은 전체 플러그로 받고, 이 노드의 입력에는 이름과 점을 붙인다.
-        for source_item in cnt_source_list or []:
-            try:
-                if not isinstance(source_item, (list, tuple)) or not len(source_item) == 2:
-                    raise ValueError( u"cnt_source_list: {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
-                source_obj_attr, node_attr = source_item
-                value_data = "{}.{}".format(node, node_attr)
-                cmds.connectAttr(source_obj_attr, value_data, force=True)
-                print_result["sources"].setdefault(source_obj_attr, []).append(value_data)
-            except Exception as error:
-                record_error(error)
-
-        # 이 노드의 출력에는 이름과 점을 붙이고, 외부 입력은 전달받은 플러그를 쓴다.
-        for destination_item in cnt_destination_list or []:
-            try:
-                if not isinstance(destination_item, (list, tuple)) or not len(destination_item) == 2:
-                    raise ValueError( u"cnt_destination_list: {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
-                output_attr, destination = destination_item
-                key_out_data = "{}.{}".format(node, output_attr)
-                cmds.connectAttr(key_out_data, destination, force=True)
-                print_result["destinations"].setdefault(key_out_data, []).append(destination)
-            except Exception as error:
-                record_error(error)
-
-        return node, print_result
-
-    def _create_node(self, names, node_type, method_name, set_value_dict=None,
-                     cnt_source_list=None, cnt_destination_list=None):
-        """Maya 노드를 만들고 속성값과 입출력 연결을 설정한다.
-
-        Maya가 반환하는 실제 이름으로 속성과 연결을 설정한다. 요청한 이름이
-        이미 있으면 Maya가 새로 붙인 이름이 반환된다.
-
-        Args:
-            names (str): Maya에 요청할 노드 이름.
-            node_type (str): Maya 노드 타입. 예를 들어 "multiplyDivide" 또는 "setRange".
-            method_name (str): 오류 메시지에 표시할 호출자 이름.
-            set_value_dict (dict, optional): 속성 이름과 초기값 계획.
-                예를 들어 {"input1X": {"value": 5}}.
-            cnt_source_list (list, optional): (외부 출력 플러그, 새 노드의 입력 속성) 목록.
-            cnt_destination_list (list, optional): (새 노드의 출력 속성, 외부 입력 플러그) 목록.
-
-        Returns:
-            tuple: 실제 노드 이름과 작업 결과. 결과 형식은
-                self._set_attr_connect_node()와 같다. 개별 설정이나 연결
-                오류는 결과의 "error"에 기록된다.
-
-        Raises:
-            ValueError: 요청한 이름이나 타입이 비었거나 Maya가 타입을 인식하지 못할 때.
-            TypeError: 속성 설정 계획 또는 연결 계획의 자료형이 잘못됐을 때.
-            RuntimeError: Maya에서 노드를 생성할 수 없을 때.
-        """
-        for arg_name, arg_value in (("names", names), ("node_type", node_type)):
-            if not isinstance(arg_value, self.string_type) or not arg_value.strip():
-                raise ValueError( u"> ikManager.{} : {}는 비어 있지 않은 문자열이어야 합니다.".format(method_name, arg_name) )
-
-        # 계획 자료형이 잘못되면 씬에 노드를 추가하기 전에 중단한다.
-        self._validate_attr_connect_options(
-            method_name, set_value_dict, cnt_source_list, cnt_destination_list
-        )
-        node = cmds.createNode(node_type, name=names)
-        actual_type = cmds.nodeType(node)
-        # Maya가 등록되지 않은 타입 대신 만든 임시 노드를 지운다.
-        if actual_type in ("unknown", "unknownDag", "unknownTransform") and not actual_type == node_type:
-            cmds.delete(node)
-            raise ValueError(u"> ikManager.{} : {}는 등록된 Maya 노드 타입이 아닙니다.".format(method_name, node_type))
-
-        return self._set_attr_connect_node(
-            node,
-            method_name,
-            set_value_dict=set_value_dict,
-            cnt_source_list=cnt_source_list,
-            cnt_destination_list=cnt_destination_list,
-        )
-
-    def _validate_attr_connect_options(self, method_name, set_value_dict, cnt_source_list, cnt_destination_list):
-        validation_data = (
-            ("set_value_dict", set_value_dict, dict),
-            ("cnt_source_list", cnt_source_list, list),
-            ("cnt_destination_list", cnt_destination_list, list),
-        )
-        for arg_name, arg_value, arg_type in validation_data:
-            if arg_value is not None and not isinstance(arg_value, arg_type):
-                raise TypeError( u"> ikManager.{} : {}는 {} 자료형이어야 합니다.".format(method_name, arg_name, arg_type.__name__) )
 
     def _check_joint_descendant(self, method_name , start_joint, end_joint):
         """끝 joint가 시작 joint의 하위 계층에 있는지 확인한다.
@@ -4183,14 +4513,14 @@ class ikManager():
         Raises:
             ValueError: 시작 또는 끝 joint를 씬에서 하나로 식별할 수 없는 경우.
         """
-        
+
         start_paths = cmds.ls(start_joint, long=True, type="joint") or []
         end_paths = cmds.ls(end_joint, long=True, type="joint") or []
 
         for joint, paths in ((start_joint, start_paths), (end_joint, end_paths)):
             if not len(paths) == True:
                 raise ValueError(u">ikManager.{} : joint를 하나로 식별할 수 없습니다: {}".format(method_name, joint))
-        
+
         child_joints = cmds.listRelatives(start_paths[0], allDescendents=True, type="joint", fullPath=True) or []
         return end_paths[0] in child_joints
 
@@ -4237,8 +4567,8 @@ class ikManager():
 
 
 
-    
-            
+
+
     def _set_distance_plan(self, distance_key, names, start_locater, end_locater):
         """두 locator를 찾아 거리 노드를 만들고 지정한 계획에 저장한다.
 
@@ -4289,82 +4619,6 @@ class ikManager():
         }
         self.work_plan["distance"][distance_key].update(data)
 
-
-
-
-    def _set_custom_attr(self , item , attr_name, method_name  , min =0 , max = 10 ):
-        """Maya 노드에 숫자 속성을 만들거나 기존 속성의 제한을 변경한다.
-
-        새 속성은 키프레임을 줄 수 있는 ``double``로 생성한다. 기존 속성은
-        최소·최대 제한만 변경한다. 이 메서드는 씬을 편집하고, 계획 저장은
-        이 메서드를 부른 ``add_*()`` 쪽에서 한다.
-
-        Args:
-            item (str): 속성을 소유할 기존 Maya 노드 이름.
-            attr_name (str): 추가하거나 수정할 속성의 이름.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            min (int 또는 float 또는 None): 최소 제한. ``None``이면 제한을 제거한다.
-            max (int 또는 float 또는 None): 최대 제한. ``None``이면 제한을 제거한다.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 대상이나 제한값이 잘못되었거나 최소값이 최대값보다 큰 경우.
-        """
-            
-        self._exist_object_raise(item , method_name)
-        self._exist_object_raise( attr_name , method_name , False , True)
-
-        if min is not None:
-            self._float_raise(min, method_name)
-        if max is not None:
-            self._float_raise(max, method_name)
-
-        
-        if min is not None and max is not None:
-            if min > max:
-                raise ValueError( u"> ikManager._set_custom_attr : min {} 이 max {} 보다 큽니다.".format(min, max) )
-
-
-        is_attr = cmds.attributeQuery( attr_name ,node = item , ex =1 )
-        #objectAttr = "{}.{}" .format(item , attr_name)
-        edit_flag = {}
-
-
-        if min is None:
-            edit_flag.update({"hasMinValue" : False  })
-        else:
-            edit_flag.update({"hasMinValue" : True  , "min" : min})
-        if max is None:
-            edit_flag.update({"hasMaxValue" : False  })
-        else:
-            edit_flag.update({"hasMaxValue" : True  , "max" : max})
-
-            
-        if is_attr:
-            edit_flag.update({"e" : True})
-            cmds.addAttr( "{}.{}".format(item, attr_name) ,**edit_flag )
-
-        else:
-            edit_flag.update({ "ln" : attr_name , "at" :"double" , "k" : True })
-            cmds.addAttr( item , **edit_flag)
-
-
-    def _copy_data(self, data):
-        """딕셔너리나 목록을 내부 항목까지 복사한다.
-
-        예를 들어 기본 joint 계획 안의 축 목록까지 복사하면, 새 joint의
-        보조 축을 수정해도 원본 기본값이나 다른 joint 설정에 영향을 주지 않는다.
-
-        Args:
-            data (object): 복사할 값. 일반적으로 작업계획의 기본 딕셔너리.
-
-        Returns:
-            object: 원본과 별도로 수정할 수 있는 깊은 복사본.
-        """
-        return copy.deepcopy(data)
-
     def _get_distance_between_objects(self , start_object , end_object , method_name , round_value =4):
         """두 Maya 오브젝트의 월드 위치 사이 직선 거리를 계산한다.
 
@@ -4398,173 +4652,12 @@ class ikManager():
 
         return distance
 
-        
-    def _float_raise(self , value , method_name):
-        """값이 길이나 범위에 사용할 수 있는 숫자인지 검사한다.
-
-        정수와 실수를 허용한다. Python에서 True와 False는 숫자처럼 계산할 수
-        있지만 이 검사는 두 값을 제외한다. ``0``은 유효한 숫자다.
-
-        Args:
-            value (object): 검사할 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 값이 int 또는 float가 아니거나 bool인 경우.
-        """
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(u"> ikManager.{} : value 는 int , float 만 입력됩니다.".format(method_name))
 
 
-
-    def _bool_raise(self , names , method_name):
-        """값이 True 또는 False인지 확인한다.
-
-        ``1``, ``0``, ``'True'``는 각각 숫자나 문자열이므로 이 검사를 통과하지 않는다.
-
-        Args:
-            names (object): 검사할 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 값이 bool 타입이 아닌 경우.
-        """
-
-        if not isinstance(names , bool):
-            raise ValueError(u"> ikManager.{} : {} 입력은 True , False 만 가능합니다." .format(method_name , names))
-
-    def _joint_raise(self , joint , method_name , check_registered=True):
-        """Maya joint의 존재 여부, 노드 타입, 작업계획 등록 여부를 확인한다.
-
-        등록하기 전에 joint가 맞는지만 검사하려면 ``check_registered=False``를
-        넘긴다. 이미 등록된 joint를 수정하는 메서드는 기본값을 사용한다.
-
-        Args:
-            joint (str): 검사할 Maya joint 이름.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_registered (bool): True이면 ``work_plan['joints']``도 확인한다.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: joint를 찾을 수 없거나, 타입 또는 등록 상태가 잘못된 경우.
-        """
-        if not cmds.objExists(joint ):
-            raise ValueError(u"> ikManager.{} : {} 는 존재하지않습니다." .format(method_name,joint))
-        if not cmds.objectType(joint) == "joint":
-            raise ValueError(u"> ikManager.{} : {} 는 joint 타입이 아닙니다." .format(method_name,joint))
-        if check_registered and joint not in self.work_plan["joints"]:
-            raise ValueError(u"> ikManager.{} : {} 는 work_joints 변수에 등록되지않았습니다. define_joint메서드를 통해 먼저 정의하십시오.".format(method_name , joint))
-
-    def _check_item(self, item , method_name , var_string , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
-        """입력값을 검사하고 발견한 첫 오류를 문자열로 돌려준다.
-
-        None, 문자열 타입, Maya 객체 존재 여부 순서로 검사한다. 첫 오류에서
-        메시지를 만들고, 다음 검사를 건너뛴다. 여러 항목의 오류를 모으려면
-        ``run_print=False, run_raise=False``로 호출하면 된다.
-
-        Args:
-            item (object): 검사할 Maya 노드 이름, 플러그 또는 일반 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            var_string (str): 검사할 항목의 이름. 예를 들어 ``'pv_point.name'``.
-            check_None (bool): True이면 ``None``을 오류로 처리한다.
-            check_exist (bool): True이면 Maya의 ``objExists()``로 존재 여부를 확인한다.
-                존재 검사를 켜면 입력값이 문자열인지도 먼저 확인한다.
-            check_str (bool): True이면 입력값이 문자열인지 검사한다.
-            run_print (bool): True이면 오류 메시지를 출력한다. 예외 옵션이 우선한다.
-            run_raise (bool): True이면 오류가 생길 때 ValueError를 발생시킨다.
-
-        Returns:
-            str: 검사에 실패하면 첫 오류 메시지. 모두 통과하면 빈 문자열 ``''``.
-
-        Raises:
-            ValueError: 검사에 실패했고 ``run_raise``가 True인 경우.
-
-        Example:
-            >>> message = manager._check_item(None, 'check_ctrl', 'ctrl', run_print=False)
-        """
-        print_string = ""
-        
-        if check_None and item is None:
-            print_string = u"> ikManager.{} : {}이 None입니다.".format(method_name, var_string , item)
-        elif (check_str or check_exist) and not isinstance(item, self.string_type):
-            print_string = u"> ikManager.{} : {}는 문자열이어야 합니다.".format(method_name, var_string , item)
-        elif check_exist and not cmds.objExists(item):
-            print_string = u"> ikManager.{} : {}는 존재하지 않습니다.".format(method_name,var_string , item)
-
-        
-        if print_string:
-            if run_raise:
-                raise ValueError(print_string)
-            if run_print:
-                print(print_string)
-
-        
-        return print_string
-
-        
+    def _get_joint_plan(self):
+        return self.work_plan['joints']
 
 
-
-
-    def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
-        """문자열인지 또는 Maya 씬에 존재하는지 검사하고 실패 시 예외를 낸다.
-
-        미래에 만들 노드 이름을 받는 메서드는 ``check_exist=False``로 호출한다.
-        기존 컨트롤이나 플러그를 받아야 할 때에는 존재 검사도 사용한다.
-
-        Args:
-            item (object): 검사할 이름. 플러그 예시는 ``'arm_CTRL.scaleX'``.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_exist (bool): True이면 Maya 씬에서 해당 이름을 찾는다.
-            check_str (bool): True이면 입력값이 문자열인지 확인한다.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 켜져 있는 검사 조건을 만족하지 못한 경우.
-        """
-
-        if check_str:
-            if not isinstance(item, self.string_type):
-                raise ValueError(u"> ikManager.{} : {} 는 문자열 이어야합니다."  .format(method_name,item))
-        if check_exist:
-            if not cmds.objExists(item ):
-                raise ValueError(u"> ikManager.{} : {} 는 존재하지않습니다." .format(method_name,item))
-
-
-
-    def is_dag(self , node_name):
-        """Maya 노드가 부모·자식 계층에 속할 수 있는 타입인지 확인한다.
-
-        DAG는 Maya에서 transform, joint, shape처럼 계층을 이루는 노드를 뜻한다.
-        화면에서 숨겨진 노드도 계층에 속할 수 있다. 이름이 존재하지 않으면
-        경고를 출력한다.
-
-        Args:
-            node_name (str): 검사할 Maya 노드 이름.
-
-        Returns:
-            bool: 노드 타입에 ``dagNode``가 포함되어 있으면 True.
-
-        Example:
-            >>> is_joint_in_hierarchy = manager.is_dag('elbow_JNT')
-        """
-        if not cmds.objExists(node_name):
-            print("Warning: '{}' 오브젝트가 존재하지 않습니다.".format(node_name))
-            return False
-            
-        inherited_types = cmds.nodeType(node_name, inherited=True)
-        
-        return "dagNode" in inherited_types
 
 
     def _create_distance(self, names ,  start_object_n_attr , end_object_n_attr):
@@ -4588,7 +4681,7 @@ class ikManager():
         self._exist_object_raise(names , "_create_distance" , False , True)
         for x in [start_object_n_attr , end_object_n_attr ]:
             if not cmds.objExists(x):
-                raise ValueError(u"> ikManager._create_distance : {} 는 존재하지않습니다." .format(x))
+                raise ValueError(self.prefix_string + u"_create_distance : {} 는 존재하지않습니다." .format(x))
 
         node_flag = {}
         if isinstance(names, self.string_type):
@@ -4602,7 +4695,8 @@ class ikManager():
 
         return transform , node
 
-class fkikManager():
+
+class fkikManager(nodeUtility):
     """FK/IK 전환 속성과 결과 오브젝트의 블렌드 네트워크를 계획하고 구성한다.
 
     두 입력 오브젝트를 Constraint, Scale, Visibility에 사용한다. 하나의
@@ -4669,7 +4763,7 @@ class fkikManager():
     예제의 입력 조인트, 결과 조인트, 컨트롤은 Maya 씬에 미리 존재해야 한다.
     Constraint, Scale, Visibility용 blendColors에는 서로 다른 이름을 지정한다.
     """
-    def __init__(self):
+    def __init__(self, prefix_string=None):
         """FK/IK 전환에 필요한 작업계획과 대상별 기본 데이터를 초기화한다.
 
         work_plan:
@@ -4686,10 +4780,7 @@ class fkikManager():
             manager = fkikManager()
             pprint.pprint(manager.work_plan)
         """
-        try:
-            self.string_type = basestring
-        except NameError:
-            self.string_type = str
+        super().__init__(prefix_string)
 
 
         self.work_plan ={
@@ -4756,7 +4847,7 @@ class fkikManager():
         """
         method_name = "define_switch_attr"
         self._check_item(
-            item = object_name, 
+            item = object_name,
             method_name=method_name,
             var_string= "object_name",
             check_None= True,
@@ -4779,14 +4870,13 @@ class fkikManager():
         self._float_raise(min_value , method_name)
         self._float_raise(max_value , method_name)
         if not min_value < max_value:
-            raise ValueError(u"> fkikManger.{} : min_value는 max_value보다 작아야 합니다.".format(method_name))
-        
+            raise ValueError(self.prefix_string + u"{} : min_value는 max_value보다 작아야 합니다.".format(method_name))
+
         #attr_plan = self._copy_data(self.switch_control_plan)
         self.work_plan["object"] = object_name
         self.work_plan["attr"] = attr_name
         self.work_plan["min"] = min_value
         self.work_plan["max"] = max_value
-        
 
 
     def define_switch_range_node(self, node_name ):
@@ -4826,9 +4916,9 @@ class fkikManager():
             run_raise= True
             )
 
-        
+
         if not node_name.strip():
-            raise ValueError(u"> fkikManager.{} : 노드 이름이 비어 있습니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : 노드 이름이 비어 있습니다.".format(method_name))
 
         self.work_plan["set_range_node"] = node_name
 
@@ -4930,9 +5020,9 @@ class fkikManager():
             run_print= True,
             run_raise= True
             )
-        
+
         if not destination_target in self.work_plan.get("blend_plan"):
-            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name ,destination_target))
+            raise ValueError(self.prefix_string + "{} : {} 은 작업계획에 없습니다." .format(method_name ,destination_target))
 
         self.work_plan["blend_plan"][destination_target].update(
             {"blend_node" : blend_node_name}
@@ -4989,9 +5079,9 @@ class fkikManager():
             )
 
         if not destination_target in self.work_plan.get("blend_plan"):
-            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
-        
-        
+            raise ValueError(self.prefix_string + "{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
+
+
         self.work_plan["blend_plan"][destination_target].update(
             {"blend_scale_node" : blend_scale_node_name,
             "scale_mode" : "connect"}
@@ -5037,7 +5127,7 @@ class fkikManager():
             run_raise= True
         )
         if not destination_target in self.work_plan.get("blend_plan"):
-            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
+            raise ValueError(self.prefix_string + "{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
 
 
         self.work_plan["blend_plan"][destination_target].update(
@@ -5047,8 +5137,6 @@ class fkikManager():
         self.work_plan["blend_plan"][destination_target]["blend_constraint"].update(
             { "scaleConstaint" : True}
         )
-
-
 
     def define_transform_constraints(self , destination_target , set_parentConstraint = False , set_pointConstraint = False , set_orientConstraint = False ):
         """출력 대상에 적용할 기본 Constraint 조합을 등록한다.
@@ -5095,18 +5183,18 @@ class fkikManager():
             run_raise= True
         )
         if not destination_target in self.work_plan.get("blend_plan"):
-            raise ValueError("> fkikManager.{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
+            raise ValueError(self.prefix_string + "{} : {} 은 작업계획에 없습니다." .format(method_name , destination_target))
 
         if set_parentConstraint and (set_pointConstraint or set_orientConstraint):
             raise ValueError(
-                u"> fkikManager.{} : constraint 설정이 서로 충돌합니다."
+                self.prefix_string + u"{} : constraint 설정이 서로 충돌합니다."
                 .format(method_name)
             )
 
         check_task = [
             ( "set_parentConstraint" , set_parentConstraint),
             ( "set_pointConstraint" , set_pointConstraint),
-            ( "set_orientConstraint" , set_orientConstraint) 
+            ( "set_orientConstraint" , set_orientConstraint)
         ]
 
         for var_name , var in check_task:
@@ -5123,7 +5211,6 @@ class fkikManager():
         self.work_plan["blend_plan"][destination_target]["blend_constraint"].update(
             constraint_data
         )
-
 
     def define_visibility_blend(self , blend_node  , start_blend_object , end_blend_object):
         """FK/IK 전환값으로 두 오브젝트의 Visibility를 제어할 계획을 등록한다.
@@ -5193,10 +5280,6 @@ class fkikManager():
             {blend_node :  copy_data}
         )
 
-
-
-
-
     def check_switch_plan(self , run_print = False):
         """FK/IK 스위치 속성과 setRange 생성에 필요한 작업계획을 검사한다.
 
@@ -5242,11 +5325,11 @@ class fkikManager():
 
         min_value, max_value = (self.work_plan.get(var) for var in check_floats)
         if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (min_value, max_value)):
-            strings.append(u"> fkikManger.{} : min과 max는 숫자여야 합니다.".format(method_name))
+            strings.append(self.prefix_string + u"{} : min과 max는 숫자여야 합니다.".format(method_name))
         elif not min_value < max_value:
-            strings.append(u"> fkikManger.{} : min은 max보다 작아야 합니다.".format(method_name))
+            strings.append(self.prefix_string + u"{} : min은 max보다 작아야 합니다.".format(method_name))
 
-        
+
         error = u"\n".join(strings)
         if run_print and error:
             print(error)
@@ -5331,8 +5414,7 @@ class fkikManager():
         error = u"\n".join(strings)
         if run_print and error:
             print(error)
-        return error                
-
+        return error
 
     def check_blend_plan(self , run_print = True):
         """출력 대상별 FK/IK 블렌드 설정과 기본 Constraint 계획을 검사한다.
@@ -5400,18 +5482,17 @@ class fkikManager():
                     main_constraint = None
                     for  var   in check_constraints:
                         check = constraint_data[var]
-                        if main_constraint is None and var in  ("parentConstraint" ,"pointConstraint" ): 
+                        if main_constraint is None and var in  ("parentConstraint" ,"pointConstraint" ):
                             if check == True:
                                 main_constraint = check
 
                     if main_constraint is None:
-                        strings.append( u"> fkikManager.{} : 'parentConstraint' , 'pointConstraint' 중 True가 아닙니다." .format(method_name))
-                    
+                        strings.append( self.prefix_string + u"{} : 'parentConstraint' , 'pointConstraint' 중 True가 아닙니다." .format(method_name))
+
         error = u"\n".join(strings)
         if run_print and error:
             print(error)
-        return error    
-
+        return error
 
     def build_scale_blend(self):
         """등록된 출력 대상의 Scale 블렌드 네트워크를 생성하거나 연결한다.
@@ -5454,7 +5535,7 @@ class fkikManager():
         타입이나 대상이 계획과 다르면 오류를 발생시킨다. 전체 전환값을 연결하려면 다른 블렌드
         노드 생성과 build_switch_attr()가 끝난 후 connect_switch_to_blends()를 호출한다.
         """
-        method_name = "build_scale_blend"  
+        method_name = "build_scale_blend"
         errors = [
             self.check_blend_plan()
         ]
@@ -5464,8 +5545,8 @@ class fkikManager():
 
         blend_data = self.work_plan.get("blend_plan")
         if blend_data is None:
-            raise ValueError(u"> fkikManager.{} : blend_plan 에 작업계획이 없습니다.".format(method_name))
-        
+            raise ValueError(self.prefix_string + u"{} : blend_plan 에 작업계획이 없습니다.".format(method_name))
+
         for destination_target , data in blend_data.items():
 
             start_blend_object = data.get("start_blend_object")
@@ -5483,7 +5564,7 @@ class fkikManager():
             #12.22 검증 후 수정
             if scale_mode == "connect" and scale_node and cmds.objExists(scale_node):
                 if not self._exist_node(scale_node, "blendColors"):
-                    raise ValueError(u"> fkikManager.{} : {}는 blendColors 노드여야 합니다.".format(method_name, scale_node))
+                    raise ValueError(self.prefix_string + u"{} : {}는 blendColors 노드여야 합니다.".format(method_name, scale_node))
 
             #12.22 검증 후 수정
             # 기존 ScaleConstraint를 재사용할 수 있는지 연결 해제 전에 검사한다.
@@ -5492,11 +5573,11 @@ class fkikManager():
                 blend_constraint = data.get("scale_constraint_node")
                 if blend_constraint and cmds.objExists(blend_constraint):
                     if not self._exist_node(blend_constraint, "scaleConstraint"):
-                        raise ValueError(u"> fkikManager.{} : {}는 scaleConstraint 노드여야 합니다.".format(method_name, blend_constraint))
+                        raise ValueError(self.prefix_string + u"{} : {}는 scaleConstraint 노드여야 합니다.".format(method_name, blend_constraint))
                     constraint_parent = cmds.listRelatives(blend_constraint, p=True, f=True) or []
                     destination_paths = cmds.ls(destination_target, long=True, objectsOnly=True) or []
                     if len(destination_paths) != 1 or constraint_parent != destination_paths:
-                        raise ValueError(u"> fkikManager.{} : {}의 Constraint 대상이 작업계획과 다릅니다.".format(method_name, blend_constraint))
+                        raise ValueError(self.prefix_string + u"{} : {}의 Constraint 대상이 작업계획과 다릅니다.".format(method_name, blend_constraint))
                     self._get_constraint_weight_connections(blend_constraint, start_blend_object, end_blend_object, method_name)
                     reuse_scale_constraint = True
 
@@ -5510,7 +5591,7 @@ class fkikManager():
                     (None , "scaleY"),
                     (None , "scaleZ")
                 ]
-                
+
             )
             if break_result["error"]:  #12.22 검증 후 수정
                 raise RuntimeError(u"\n".join(break_result["error"]))
@@ -5642,7 +5723,6 @@ class fkikManager():
                     raise RuntimeError(u"\n".join(result["error"]))
                 data["blend_node"] = blend_node  #12.22 검증 후 수정
                 self.work_plan["blend_plan"][destination_target]["scale_constraint_node"] = blend_constraint
-                
 
 
     def build_visibility_blend(self):
@@ -5672,17 +5752,17 @@ class fkikManager():
         connect_switch_to_blends()에서 수행한다. 기존 Visibility 입력은 교체될 수 있다.
         """
         method_name = "build_visibility_blend"
-        
+
         errors = [
                     self.check_visibility_plan()
         ]
         string = u"\n".join(error for error in errors if error)
         if string:
-            raise ValueError(string)      
+            raise ValueError(string)
 
         blend_vis_data = self.work_plan.get("blend_vis")
         if blend_vis_data is None:
-            raise ValueError(u"> fkikManager.{} : blend_vis에 작업계획이 없습니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : blend_vis에 작업계획이 없습니다.".format(method_name))
 
         for blend_node , data in blend_vis_data.items():
             start_vis_object = data.get("start_blend_object")
@@ -5763,7 +5843,7 @@ class fkikManager():
         same_nodes = []
         setRange_node = self.work_plan.get("set_range_node")
         if not cmds.objExists(setRange_node):
-            raise ValueError(u"> fkikManager.{} : set_range_node 가 존재하지않습니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : set_range_node 가 존재하지않습니다.".format(method_name))
 
         blend_plan_data = self.work_plan.get("blend_plan")
         blend_vis_data = self.work_plan.get("blend_vis")
@@ -5775,7 +5855,7 @@ class fkikManager():
         nodes += blend_plan_nodes
         nodes += blend_vis_nodes
         nodes += blend_scale_nodes
-        
+
         for node in nodes:
             if not cmds.objExists(node):
                 continue
@@ -5799,9 +5879,6 @@ class fkikManager():
             )
             if result["error"]:  #12.22 검증 후 수정
                 raise RuntimeError(u"\n".join(result["error"]))
-
-
-
 
     def build_transform_blend(self):
         """FK/IK 입력 오브젝트를 Constraint와 blendColors로 블렌딩한다.
@@ -5842,23 +5919,23 @@ class fkikManager():
         Constraint와 연결 상태를 확인해야 한다. 최종 스위치 연결은
         connect_switch_to_blends()에서 수행한다.
         """
-        method_name = "build_transform_blend"    
+        method_name = "build_transform_blend"
         errors = [
             self.check_blend_plan()
         ]
         string = u"\n".join(error for error in errors if error)
         if string:
             raise ValueError(string)
-        
+
 
         blend_data = self.work_plan.get("blend_plan")
 
         if blend_data is None:
-            raise ValueError(u"> fkikManager.{} : blend_plan 에 작업계획이 없습니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : blend_plan 에 작업계획이 없습니다.".format(method_name))
 
 
         for destination_target , data in blend_data.items():
-            
+
             parent_check = data["blend_constraint"].get("parentConstraint")
             point_check = data["blend_constraint"].get("pointConstraint")
             orient_check = data["blend_constraint"].get("orientConstraint")
@@ -5868,7 +5945,7 @@ class fkikManager():
             blend_node = data.get( "blend_node")
             blend_constraint = None
             blend_orient_constraint = None
-            
+
 
             if all((destination_target , start_blend_object , end_blend_object)):
                 if parent_check:
@@ -5880,7 +5957,7 @@ class fkikManager():
                     if not parent_check:  #12.22 검증 후 수정
                         blend_orient_constraint = cmds.orientConstraint(start_blend_object ,end_blend_object, destination_target , mo =1)[0]
 
-            
+
             if blend_node:
                 '''
                 cnt_destination_data = [
@@ -5958,7 +6035,7 @@ class fkikManager():
                     self.work_plan["blend_plan"][destination_target]["orient_constraint_node"] = blend_orient_constraint
 
                 self.work_plan["blend_plan"][destination_target]["constraint_node"] = blend_constraint
-                
+
 
     def build_switch_attr(self):
         """FK/IK 스위치 속성을 생성하고 입력값을 0~1로 변환하는 setRange를 구성한다.
@@ -6011,7 +6088,7 @@ class fkikManager():
         object_attr = "{}.{}".format(switch_objects , attr)
         exist_setRange = cmds.objExists(setRange)
         if exist_setRange and not self._exist_node(setRange, "setRange"):
-            raise ValueError(u"> fkikManger.{} : {}는 setRange 노드여야 합니다.".format(method_name, setRange))
+            raise ValueError(self.prefix_string + u"{} : {}는 setRange 노드여야 합니다.".format(method_name, setRange))
 
         exist_attr = cmds.attributeQuery(attr , node = switch_objects , ex = True)
         if not exist_attr:
@@ -6048,7 +6125,7 @@ class fkikManager():
             '''
             #12.22 검증 후 수정
             if not check_type:
-                raise ValueError(u"> fkikManager.{} : {}는 double 속성이어야 합니다. 기존 속성을 유지합니다.".format(method_name, object_attr))
+                raise ValueError(self.prefix_string + u"{} : {}는 double 속성이어야 합니다. 기존 속성을 유지합니다.".format(method_name, object_attr))
             if not check_all:
                 self._set_custom_attr(
                     item = switch_objects,
@@ -6088,7 +6165,7 @@ class fkikManager():
             raise RuntimeError(u"\n".join(result["error"]))
         self.work_plan["set_range_node"] = setRange
 
-            
+
     #-------------------------------------helper
 
     #12.22 검증 후 수정
@@ -6125,7 +6202,7 @@ class fkikManager():
         }
         constraint_command = constraint_commands.get(cmds.nodeType(constraint_node))
         if constraint_command is None:
-            raise ValueError(u"> fkikManager.{} : {}는 지원되는 Constraint 타입이 아닙니다.".format(method_name, constraint_node))
+            raise ValueError(self.prefix_string + u"{} : {}는 지원되는 Constraint 타입이 아닙니다.".format(method_name, constraint_node))
 
         target_list = constraint_command(constraint_node, q=True, targetList=True) or []
         weight_aliases = constraint_command(constraint_node, q=True, weightAliasList=True) or []
@@ -6134,9 +6211,9 @@ class fkikManager():
         end_paths = cmds.ls(end_blend_object, long=True, objectsOnly=True) or []
 
         if len(target_list) != 2 or len(weight_aliases) != 2 or len(start_paths) != 1 or len(end_paths) != 1:
-            raise ValueError(u"> fkikManager.{} : {}의 두 Constraint 대상을 확인할 수 없습니다.".format(method_name, constraint_node))
+            raise ValueError(self.prefix_string + u"{} : {}의 두 Constraint 대상을 확인할 수 없습니다.".format(method_name, constraint_node))
         if start_paths == end_paths or start_paths not in target_paths or end_paths not in target_paths:
-            raise ValueError(u"> fkikManager.{} : {}의 입력 대상이 작업계획과 다릅니다.".format(method_name, constraint_node))
+            raise ValueError(self.prefix_string + u"{} : {}의 입력 대상이 작업계획과 다릅니다.".format(method_name, constraint_node))
 
         start_alias = weight_aliases[target_paths.index(start_paths)]
         end_alias = weight_aliases[target_paths.index(end_paths)]
@@ -6145,712 +6222,12 @@ class fkikManager():
             ("outputG", "{}.{}".format(constraint_node, end_alias))
         ]
 
-    def _exist_node(self, item, node_type=None):
-        """Maya 씬에서 지정한 이름이 존재하는지, 필요하면 노드 타입도 확인한다.
 
-        Args:
-            item (str): 검사할 Maya 노드의 이름.
-            node_type (str or None): 예상하는 노드 타입. 문자열을 지정하면
-                실제 타입과 정확하게 일치하는지 확인한다. None이면 존재 여부만 검사한다.
+class followManager(nodeUtility):
+    pass
 
-        Returns:
-            bool: 노드가 존재하고 지정된 타입 조건을 충족하면 True, 아니면 False.
 
-        Examples:
-            self._exist_node("arm_weight_BC")
-            self._exist_node("arm_weight_BC", "blendColors")
-            self._exist_node("arm_fkik_SR", "setRange")
-        """
-        exist = cmds.objExists(item)
-        if exist and isinstance(node_type, self.string_type):
-            return cmds.nodeType(item) == node_type
-        return exist
-
-    def _break_connect_node(self, node, method_name, brk_sources_list=None,
-                            brk_destionation_list=None):
-        """지정한 Maya 노드의 입력 및 출력 연결을 해제한다.
-
-        지정한 노드의 속성을 기준으로 들어오는 연결과 나가는 연결을 각각
-        해제할 수 있다. 속성 이름 앞에는 node가 자동으로 붙으며, 외부
-        플러그는 "노드이름.속성" 형식으로 전달한다.
-
-        Args:
-            node (str): 연결을 해제할 기준 노드. 이름이 중복되면 전체 경로로 지정한다.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            brk_sources_list (list, optional): (외부 출력 플러그, 기준 노드의 입력 속성)
-                쌍의 목록. 외부 출력 플러그를 None으로 지정하면 해당 입력 속성에
-                연결된 소스를 찾아 해제한다.
-            brk_destionation_list (list, optional): (기준 노드의 출력 속성, 외부 입력 플러그)
-                쌍의 목록. 외부 입력 플러그를 None으로 지정하면 해당 출력 속성에
-                연결된 모든 대상을 찾아 해제한다.
-
-        Returns:
-            dict: 노드 이름(name), 노드 타입(node_type), 해제에 성공한 외부
-                출력 플러그 목록(break_sources), 외부 입력 플러그 목록
-                (braek_destinations), 오류 메시지 목록(error).
-
-        Raises:
-            ValueError: 노드 이름이 유효하지 않거나 노드를 하나로 찾을 수 없을 때,
-                또는 연결 목록이 list 자료형이 아닐 때.
-
-        Examples:
-            1. 특정 입력 및 출력 연결만 해제한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[("rig_CTRL.scaleX", "input2X")],
-                    brk_destionation_list=[("outputX", "arm_JNT.translateX")]
-                )
-
-            위 연결들이 존재하여 정상적으로 해제되면 반환값은 다음과 같다.
-
-                {
-                    "name": "arm_length_md",
-                    "node_type": "multiplyDivide",
-                    "break_sources": ["rig_CTRL.scaleX"],
-                    "braek_destinations": ["arm_JNT.translateX"],
-                    "error": []
-                }
-
-            2. 외부 플러그 이름을 모를 때 해당 속성의 연결을 자동으로 찾아 해제한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[(None, "input1X"), (None, "input2X")],
-                    brk_destionation_list=[("outputX", None)]
-                )
-
-            input1X, input2X의 입력 연결과 outputX의 모든 출력 연결을 해제한다.
-            지정하지 않은 속성의 연결은 유지한다.
-
-            3. 입력 연결만 해제하고 출력 연결은 유지한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[(None, "input2X")],
-                    brk_destionation_list=None
-                )
-
-            arm_length_md.input2X에 들어오는 연결을 찾아 해제한다.
-
-            4. 출력 연결만 해제하고 입력 연결은 유지한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=None,
-                    brk_destionation_list=[("outputX", None)]
-                )
-
-            arm_length_md.outputX에서 나가는 모든 연결을 해제한다.
-
-            5. 입력과 출력 목록을 모두 None으로 지정한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=None,
-                    brk_destionation_list=None
-                )
-
-            노드 정보만 반환하며 어떠한 연결도 해제하지 않는다.
-
-        연결 목록 자체가 None 또는 빈 리스트이면 해당 방향은 처리하지 않는다.
-        튜플 안의 None은 외부 플러그 위치에만 사용한다.
-        자동 탐색 시 연결이 없으면 건너뛴다. 항목별 검증이나 해제에 실패하면
-        error에 기록하고 다음 항목을 계속 처리한다.
-        """
-        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
-            raise ValueError( u"> fkikManger.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
-
-        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
-        if not len(node_matches) == 1:
-            raise ValueError( u"> fkikManger.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
-
-        for arg_name, items in (
-            ("brk_sources_list", brk_sources_list),
-            ("brk_destionation_list", brk_destionation_list),
-        ):
-            if items is not None and not isinstance(items, list):
-                raise ValueError( u"> fkikManger.{} : {}는 list 자료형이어야 합니다.".format(method_name, arg_name) )
-
-        node = node_matches[0]
-        print_result = {
-            "name": node,
-            "node_type": cmds.nodeType(node),
-            "break_sources": [],
-            "braek_destinations": [],
-            "error": [],
-        }
-
-        def _exist_dot(item):
-            return isinstance(item, self.string_type) and "." in item
-
-        def record_error(error):
-            message = u"> fkikManger.{} : 오류 내용 {}".format(method_name, error)
-            print_result["error"].append(message)
-
-        for source_item in brk_sources_list or []:
-            try:
-                if not isinstance(source_item, (tuple, list)) or not len(source_item) == 2:
-                    raise ValueError( u"brk_sources_list : {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
-                source_plug, node_attr = source_item
-                node_plug = "{}.{}".format(node, node_attr)
-                if not cmds.objExists(node_plug):
-                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
-
-                if source_plug is None:
-                    break_sources = cmds.listConnections(node_plug, s=True, d=False, p=True) or []
-                elif _exist_dot(source_plug) and cmds.objExists(source_plug):
-                    break_sources = [source_plug]
-                else:
-                    raise ValueError(u"{}는 유효한 외부 출력 플러그가 아닙니다.".format(source_plug))
-            except (RuntimeError, TypeError, ValueError) as error:
-                record_error(error)
-                continue
-
-            for break_source in break_sources:
-                try:
-                    cmds.disconnectAttr(break_source, node_plug)
-                except RuntimeError as error:
-                    record_error(error)
-                else:
-                    print_result["break_sources"].append(break_source)
-
-        for destination_item in brk_destionation_list or []:
-            try:
-                if not isinstance(destination_item, (tuple, list)) or not len(destination_item) == 2:
-                    raise ValueError( u"brk_destionation_list : {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
-                node_attr, destination_plug = destination_item
-                node_plug = "{}.{}".format(node, node_attr)
-                if not cmds.objExists(node_plug):
-                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
-
-                if destination_plug is None:
-                    break_destionations = cmds.listConnections(node_plug, s=False, d=True, p=True) or []
-                elif _exist_dot(destination_plug) and cmds.objExists(destination_plug):
-                    break_destionations = [destination_plug]
-                else:
-                    raise ValueError(u"{}는 유효한 외부 입력 플러그가 아닙니다.".format(destination_plug))
-            except (RuntimeError, TypeError, ValueError) as error:
-                record_error(error)
-                continue
-
-            for break_destionation in break_destionations:
-                try:
-                    cmds.disconnectAttr(node_plug, break_destionation)
-                except RuntimeError as error:
-                    record_error(error)
-                else:
-                    print_result["braek_destinations"].append(break_destionation)
-
-        return print_result
-
-    def _set_attr_connect_node(self, node, method_name, set_value_dict=None,
-                               cnt_source_list=None, cnt_destination_list=None):
-        """기존 Maya 노드의 속성값을 설정하고 입력과 출력을 연결한다.
-
-        속성값, 입력 연결, 출력 연결 순서로 작업한다. 연결할 때 대상 속성에
-        기존 입력이 있으면 새 입력으로 교체한다. 개별 작업이 실패하면
-        오류를 결과에 남기고 다음 항목을 처리한다.
-
-        Args:
-            node (str): 씬에 존재하는 노드 이름. 이름이 겹치면 전체 경로를 전달한다.
-            method_name (str): 오류 메시지에 표시할 호출자 이름.
-            set_value_dict (dict, optional): 이 노드의 속성 이름을 키로 쓴다.
-                각 값은 {"value": 값}이고 Maya 타입이 필요하면 "type"을 추가한다.
-                예를 들어 {"input1": {"value": (1, 2, 3), "type": "float3"}}.
-            cnt_source_list (list, optional): (외부 출력 플러그, 이 노드 입력 속성)
-                쌍의 목록. 예를 들어 [("rig_CTRL.scaleX", "input2X")].
-            cnt_destination_list (list, optional): (이 노드 출력 속성, 외부 입력 플러그)
-                쌍의 목록. 예를 들어 [("outputX", "arm_JNT.translateX")].
-
-        Returns:
-            tuple: (node, print_result). 결과에는 노드 이름과 타입, 설정한 값,
-                입력과 출력 연결, 오류 목록이 들어 있다. sources와 destinations는
-                출발 플러그마다 연결에 성공한 대상 플러그를 리스트로 기록한다.
-                연결 요청이 없어도 같은 형식으로 반환한다.
-
-        Raises:
-            ValueError: node가 씬에 있는 노드 하나를 가리키지 않을 때.
-            TypeError: 속성 설정 계획이 딕셔너리가 아니거나 연결 계획이 목록이 아닐 때.
-
-        Examples:
-            # 기존 blendColors에 값, 입력 및 출력 연결을 한 번에 설정한다.
-            node, result = self._set_attr_connect_node(
-                node="arm_weight_BC",
-                method_name="build_transform_blend",
-                set_value_dict={
-                    "color1R": {"value": 0},
-                    "color1G": {"value": 1},
-                    "color2R": {"value": 1},
-                    "color2G": {"value": 0}
-                },
-                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")],
-                cnt_destination_list=[("outputR", "arm_fk_CTRL_GRP.visibility"),
-                                      ("outputG", "arm_ik_CTRL_GRP.visibility")]
-            )
-
-            if result["error"]:
-                raise RuntimeError(u"\\n".join(result["error"]))
-
-            # 값 설정 없이 연결만 작업할 수도 있다.
-            node, result = self._set_attr_connect_node(
-                "arm_weight_BC", "build", set_value_dict=None,
-                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")]
-            )
-
-        result["set_attr"]는 전체 플러그별 설정값을, result["sources"]와
-        result["destinations"]는 입력과 출력의 성공한 연결 정보를 기록한다.
-        실패한 항목은 result["error"]에서 확인한다. 각 선택 인자가 None이면
-        그 작업을 생략하며, 이미 성공한 작업은 이후 오류가 나도 되돌리지 않는다.
-        """
-        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
-            raise ValueError( u"> fkikManger.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
-        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
-        if not len(node_matches) == 1:
-            raise ValueError( u"> fkikManger.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
-        self._validate_attr_connect_options(method_name, set_value_dict, cnt_source_list, cnt_destination_list)
-
-        print_result = {
-            "name": node,
-            "node_type": cmds.nodeType(node_matches[0]),
-            "set_attr": {},
-            "sources": {},
-            "destinations": {},
-            "error": [],
-        }
-        compound_types = (
-            "double2", "double3",
-            "float2", "float3",
-            "long2", "long3",
-            "short2", "short3",
-        )
-
-        def record_error(error):
-            message = u"> fkikManger.{} : 오류 내용 {}".format(method_name, error)
-            print(message)
-            print_result["error"].append(message)
-
-        # 속성값을 먼저 설정해 연결 전의 초기값을 지정한다.
-        for input_attr, attr_data in (set_value_dict or {}).items():
-            try:
-                if not isinstance(attr_data, dict):
-                    raise TypeError(u"{} : dict 자료형이어야 합니다.".format(input_attr))
-                if "value" not in attr_data:
-                    raise ValueError(u"{} : value가 정의되지 않았습니다.".format(input_attr))
-
-                set_value = attr_data["value"]
-                set_type = attr_data.get("type")
-                flags = {"type": set_type} if set_type else {}
-                key_data = "{}.{}".format(node, input_attr)
-                if set_type in compound_types:
-                    cmds.setAttr(key_data, *set_value, **flags)
-                else:
-                    cmds.setAttr(key_data, set_value, **flags)
-                print_result["set_attr"][key_data] = set_value
-            except Exception as error:
-                record_error(error)
-
-        # 외부 출력은 전체 플러그로 받고, 이 노드의 입력에는 이름과 점을 붙인다.
-        for source_item in cnt_source_list or []:
-            try:
-                if not isinstance(source_item, (list, tuple)) or not len(source_item) == 2:
-                    raise ValueError( u"cnt_source_list: {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
-                source_obj_attr, node_attr = source_item
-                value_data = "{}.{}".format(node, node_attr)
-                cmds.connectAttr(source_obj_attr, value_data, force=True)
-                print_result["sources"].setdefault(source_obj_attr, []).append(value_data)
-            except Exception as error:
-                record_error(error)
-
-        # 이 노드의 출력에는 이름과 점을 붙이고, 외부 입력은 전달받은 플러그를 쓴다.
-        for destination_item in cnt_destination_list or []:
-            try:
-                if not isinstance(destination_item, (list, tuple)) or not len(destination_item) == 2:
-                    raise ValueError( u"cnt_destination_list: {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
-                output_attr, destination = destination_item
-                key_out_data = "{}.{}".format(node, output_attr)
-                cmds.connectAttr(key_out_data, destination, force=True)
-                print_result["destinations"].setdefault(key_out_data, []).append(destination)
-            except Exception as error:
-                record_error(error)
-
-        return node, print_result
-
-    def _create_node(self, names, node_type, method_name, set_value_dict=None,
-                     cnt_source_list=None, cnt_destination_list=None):
-        """Maya 노드를 만들고 속성값과 입출력 연결을 설정한다.
-
-        Maya가 반환하는 실제 이름으로 속성과 연결을 설정한다. 요청한 이름이
-        이미 있으면 Maya가 새로 붙인 이름이 반환된다.
-
-        Args:
-            names (str): Maya에 요청할 노드 이름.
-            node_type (str): Maya 노드 타입. 예를 들어 "multiplyDivide" 또는 "setRange".
-            method_name (str): 오류 메시지에 표시할 호출자 이름.
-            set_value_dict (dict, optional): 속성 이름과 초기값 계획.
-                예를 들어 {"input1X": {"value": 5}}.
-            cnt_source_list (list, optional): (외부 출력 플러그, 새 노드의 입력 속성) 목록.
-            cnt_destination_list (list, optional): (새 노드의 출력 속성, 외부 입력 플러그) 목록.
-
-        Returns:
-            tuple: 실제 노드 이름과 작업 결과. 결과 형식은
-                self._set_attr_connect_node()와 같다. 개별 설정이나 연결
-                오류는 결과의 "error"에 기록된다.
-
-        Raises:
-            ValueError: 요청한 이름이나 타입이 비었거나 Maya가 타입을 인식하지 못할 때.
-            TypeError: 속성 설정 계획 또는 연결 계획의 자료형이 잘못됐을 때.
-            RuntimeError: Maya에서 노드를 생성할 수 없을 때.
-
-        Example:
-            node, result = self._create_node(
-                names="arm_weight_BC",
-                node_type="blendColors",
-                method_name="build_transform_blend",
-                set_value_dict={
-                    "color1R": {"value": 0}, "color1G": {"value": 1},
-                    "color2R": {"value": 1}, "color2G": {"value": 0}
-                },
-                cnt_source_list=[("arm_fkik_SR.outValueX", "blender")],
-                cnt_destination_list=[("outputR", "arm_fk_CTRL_GRP.visibility"),
-                                      ("outputG", "arm_ik_CTRL_GRP.visibility")]
-            )
-            if result["error"]:
-                raise RuntimeError(u"\\n".join(result["error"]))
-
-        노드 생성만 필요하면 세 선택 인자를 생략하거나 None으로 전달한다.
-        이름이 이미 존재하더라도 새 노드를 생성하는 명령이므로 기존 노드를
-        재사용하려면 _set_attr_connect_node()를 사용한다.
-        """
-        for arg_name, arg_value in (("names", names), ("node_type", node_type)):
-            if not isinstance(arg_value, self.string_type) or not arg_value.strip():
-                raise ValueError( u"> fkikManger.{} : {}는 비어 있지 않은 문자열이어야 합니다.".format(method_name, arg_name) )
-
-        # 계획 자료형이 잘못되면 씬에 노드를 추가하기 전에 중단한다.
-        self._validate_attr_connect_options(
-            method_name, set_value_dict, cnt_source_list, cnt_destination_list
-        )
-        node = cmds.createNode(node_type, name=names)
-        actual_type = cmds.nodeType(node)
-        # Maya가 등록되지 않은 타입 대신 만든 임시 노드를 지운다.
-        if actual_type in ("unknown", "unknownDag", "unknownTransform") and not actual_type == node_type:
-            cmds.delete(node)
-            raise ValueError(u"> fkikManger.{} : {}는 등록된 Maya 노드 타입이 아닙니다.".format(method_name, node_type))
-
-        return self._set_attr_connect_node(
-            node,
-            method_name,
-            set_value_dict=set_value_dict,
-            cnt_source_list=cnt_source_list,
-            cnt_destination_list=cnt_destination_list,
-        )
-
-    def _validate_attr_connect_options(self, method_name, set_value_dict, cnt_source_list, cnt_destination_list):
-        """노드의 속성 설정 및 입출력 연결 계획의 최상위 자료형을 검사한다.
-
-        _create_node()는 Maya 노드를 생성하기 전에 호출하고,
-        _set_attr_connect_node()도 씬을 편집하기 전에 호출한다.
-        이 메서드는 계획의 컨테이너 타입만 검사한다. 개별 속성이나 연결 쌍의
-        내용 검증은 실제 처리 메서드에서 수행한다.
-
-        Args:
-            method_name (str): 오류 메시지에 표시할 호출자 이름.
-            set_value_dict (dict or None): 설정할 속성값의 딕셔너리.
-            cnt_source_list (list or None): (외부 출력 플러그, 현재 노드 입력 속성) 목록.
-            cnt_destination_list (list or None): (현재 노드 출력 속성, 외부 입력 플러그) 목록.
-
-        Returns:
-            None: 입력 자료형이 모두 허용되는 경우.
-
-        Raises:
-            TypeError: None이 아닌 입력을 지정된 컨테이너 타입으로 받지 않은 경우.
-
-        Examples:
-            self._validate_attr_connect_options(
-                "build", {"color1G": {"value": 1}}, None,
-                [("outputG", "arm_ik_CTRL_GRP.visibility")]
-            )
-            self._validate_attr_connect_options("build", None, None, None)
-        """
-        validation_data = (
-            ("set_value_dict", set_value_dict, dict),
-            ("cnt_source_list", cnt_source_list, list),
-            ("cnt_destination_list", cnt_destination_list, list),
-        )
-        for arg_name, arg_value, arg_type in validation_data:
-            if arg_value is not None and not isinstance(arg_value, arg_type):
-                raise TypeError( u"> fkikManger.{} : {}는 {} 자료형이어야 합니다.".format(method_name, arg_name, arg_type.__name__) )
-
-    def _set_custom_attr(self , item , attr_name, method_name  , min =0 , max = 10 ):
-        """Maya 노드에 숫자 속성을 만들거나 기존 속성의 제한을 변경한다.
-
-        새 속성은 키프레임을 줄 수 있는 ``double``로 생성한다. 기존 속성은
-        최소·최대 제한만 변경한다. 이 메서드는 씬을 편집하고, 계획 저장은
-        호출하는 쪽에서 별도로 수행한다. fkikManager에서는 build_switch_attr()가
-        등록된 스위치 설정을 실제 속성으로 만들 때 이 메서드를 사용한다.
-
-        Args:
-            item (str): 속성을 소유할 기존 Maya 노드 이름.
-            attr_name (str): 추가하거나 수정할 속성의 이름.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            min (int 또는 float 또는 None): 최소 제한. ``None``이면 제한을 제거한다.
-            max (int 또는 float 또는 None): 최대 제한. ``None``이면 제한을 제거한다.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 대상이나 제한값이 잘못되었거나 최소값이 최대값보다 큰 경우.
-
-        Examples:
-            self._set_custom_attr("arm_CTRL", "fkik", "build_switch_attr", 0, 10)
-            self._set_custom_attr("arm_CTRL", "offset", "build", None, None)
-
-        첫 번째 예제는 0~10 범위의 double 속성을 만들거나 기존 제한을 갱신한다.
-        두 번째 예제는 최소·최대 제한을 사용하지 않는 속성을 구성한다.
-        """
-
-        self._exist_object_raise(item , method_name)
-        self._exist_object_raise( attr_name , method_name , False , True)
-
-        if min is not None:
-            self._float_raise(min, method_name)
-        if max is not None:
-            self._float_raise(max, method_name)
-
-
-        if min is not None and max is not None:
-            if min > max:
-                raise ValueError( u"> fkikManger._set_custom_attr : min {} 이 max {} 보다 큽니다.".format(min, max) )
-
-
-        is_attr = cmds.attributeQuery( attr_name ,node = item , ex =1 )
-        #objectAttr = "{}.{}" .format(item , attr_name)
-        edit_flag = {}
-
-
-        if min is None:
-            edit_flag.update({"hasMinValue" : False  })
-        else:
-            edit_flag.update({"hasMinValue" : True  , "min" : min})
-        if max is None:
-            edit_flag.update({"hasMaxValue" : False  })
-        else:
-            edit_flag.update({"hasMaxValue" : True  , "max" : max})
-
-
-        if is_attr:
-            edit_flag.update({"e" : True})
-            cmds.addAttr( "{}.{}".format(item, attr_name) ,**edit_flag )
-
-        else:
-            edit_flag.update({ "ln" : attr_name , "at" :"double" , "k" : True })
-            cmds.addAttr( item , **edit_flag)
-
-    def _copy_data(self, data):
-        """딕셔너리나 목록을 내부 항목까지 복사한다.
-
-        예를 들어 switch_object_plan을 복사하면 내부의 blend_constraint도 함께 복사된다.
-        복사본의 constraint 노드 이름을 수정해도 다른 joint의 계획은 그대로 유지된다.
-
-        Args:
-            data (object): 복사할 값. 일반적으로 작업계획의 기본 딕셔너리.
-
-        Returns:
-            object: 원본과 별도로 수정할 수 있는 깊은 복사본.
-
-        Example:
-            plan = self._copy_data(self.switch_object_plan)
-            plan["blend_constraint"]["parentConstraint"] = True
-
-            # 기본 계획의 parentConstraint 값은 False로 유지된다.
-        """
-        return copy.deepcopy(data)
-
-    def _float_raise(self , value , method_name):
-        """값이 길이나 범위에 사용할 수 있는 숫자인지 검사한다.
-
-        정수와 실수를 허용한다. Python에서 True와 False는 숫자처럼 계산할 수
-        있지만 이 검사는 두 값을 제외한다. ``0``은 유효한 숫자다.
-
-        Args:
-            value (object): 검사할 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 값이 int 또는 float가 아니거나 bool인 경우.
-
-        Examples:
-            self._float_raise(0, "define_switch_attr")
-            self._float_raise(2.5, "define_switch_attr")
-            self._float_raise(True, "define_switch_attr")  # ValueError
-        """
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(u"> fkikManger.{} : value 는 int , float 만 입력됩니다.".format(method_name))
-
-    def _bool_raise(self , names , method_name):
-        """값이 True 또는 False인지 확인한다.
-
-        ``1``, ``0``, ``'True'``는 각각 숫자나 문자열이므로 이 검사를 통과하지 않는다.
-
-        Args:
-            names (object): 검사할 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 값이 bool 타입이 아닌 경우.
-
-        Examples:
-            self._bool_raise(True, "define_transform_constraints")
-            self._bool_raise(False, "define_transform_constraints")
-            self._bool_raise(1, "define_transform_constraints")  # ValueError
-        """
-
-        if not isinstance(names , bool):
-            raise ValueError(u"> fkikManger.{} : {} 입력은 True , False 만 가능합니다." .format(method_name , names))
-
-    def _check_item(self, item , method_name , var_string , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
-        """입력값을 검사하고 발견한 첫 오류를 문자열로 돌려준다.
-
-        None, 문자열 타입, Maya 객체 존재 여부 순서로 검사한다. 첫 오류에서
-        메시지를 만들고, 다음 검사를 건너뛴다. 여러 항목의 오류를 모으려면
-        ``run_print=False, run_raise=False``로 호출하면 된다.
-
-        Args:
-            item (object): 검사할 Maya 노드 이름, 플러그 또는 일반 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            var_string (str): 검사할 항목의 이름. 예를 들어 ``'switch_control.object'``.
-            check_None (bool): True이면 ``None``을 오류로 처리한다.
-            check_exist (bool): True이면 Maya의 ``objExists()``로 존재 여부를 확인한다.
-                존재 검사를 켜면 입력값이 문자열인지도 먼저 확인한다.
-            check_str (bool): True이면 입력값이 문자열인지 검사한다.
-            run_print (bool): True이면 오류 메시지를 출력한다. 예외 옵션이 우선한다.
-            run_raise (bool): True이면 오류가 생길 때 ValueError를 발생시킨다.
-
-        Returns:
-            str: 검사에 실패하면 첫 오류 메시지. 모두 통과하면 빈 문자열 ``''``.
-
-        Raises:
-            ValueError: 검사에 실패했고 ``run_raise``가 True인 경우.
-
-        Examples:
-            # 이미 존재해야 하는 대상 검증. 오류 문자열만 반환한다.
-            message = self._check_item(
-                "arm_CTRL", "check_switch_plan", "object",
-                run_print=False, run_raise=False
-            )
-
-            # 추후 생성할 노드 이름 검증. 잘못된 입력은 예외를 낸다.
-            self._check_item(
-                "arm_fkik_SR", "define_switch_range_node", "node_name",
-                check_exist=False, run_raise=True
-            )
-
-            # None을 검사하여 오류 메시지를 얻는다.
-            message = self._check_item(
-                None, "check_switch_plan", "object", run_print=False
-            )
-
-        check_None=False이어도 문자열 또는 존재 검사가 활성화되어 있으면
-        None은 해당 검사에서 실패한다. 문자열 검사는 타입만 확인하므로
-        빈 문자열이나 공백에 대한 검사는 필요한 호출부에서 수행한다.
-        """
-        print_string = ""
-
-        if check_None and item is None:
-            print_string = u"> fkikManger.{} : {}이 None입니다.".format(method_name, var_string , item)
-        elif (check_str or check_exist) and not isinstance(item, self.string_type):
-            print_string = u"> fkikManger.{} : {}는 문자열이어야 합니다.".format(method_name, var_string , item)
-        elif check_exist and not cmds.objExists(item):
-            print_string = u"> fkikManger.{} : {}는 존재하지 않습니다.".format(method_name,var_string , item)
-
-
-        if print_string:
-            if run_raise:
-                raise ValueError(print_string)
-            if run_print:
-                print(print_string)
-
-
-        return print_string
-
-    def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
-        """문자열인지 또는 Maya 씬에 존재하는지 검사하고 실패 시 예외를 낸다.
-
-        미래에 만들 노드 이름을 받는 메서드는 ``check_exist=False``로 호출한다.
-        기존 컨트롤이나 플러그를 받아야 할 때에는 존재 검사도 사용한다.
-
-        Args:
-            item (object): 검사할 이름. 플러그 예시는 ``'arm_CTRL.scaleX'``.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_exist (bool): True이면 Maya 씬에서 해당 이름을 찾는다.
-            check_str (bool): True이면 입력값이 문자열인지 확인한다.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 켜져 있는 검사 조건을 만족하지 못한 경우.
-
-        Examples:
-            self._exist_object_raise("arm_CTRL", "build_switch_attr")
-            self._exist_object_raise("fkik", "build_switch_attr", False, True)
-
-        두 번째 예제의 "fkik"은 생성 예정 속성명이며 문자열 타입만 검사한다.
-        """
-
-        if check_str:
-            if not isinstance(item, self.string_type):
-                raise ValueError(u"> fkikManger.{} : {} 는 문자열 이어야합니다."  .format(method_name,item))
-        if check_exist:
-            if not cmds.objExists(item ):
-                raise ValueError(u"> fkikManger.{} : {} 는 존재하지않습니다." .format(method_name,item))
-
-    def is_dag(self , node_name):
-        """Maya 노드가 부모·자식 계층에 속할 수 있는 타입인지 확인한다.
-
-        DAG는 Maya에서 transform, joint, shape처럼 계층을 이루는 노드를 뜻한다.
-        화면에서 숨겨진 노드도 계층에 속할 수 있다. 이름이 존재하지 않으면
-        경고를 출력한다.
-
-        Args:
-            node_name (str): 검사할 Maya 노드 이름.
-
-        Returns:
-            bool: 노드 타입에 ``dagNode``가 포함되어 있으면 True.
-
-        Examples:
-            manager.is_dag("arm_result_JNT")  # 존재하는 joint이면 True
-            manager.is_dag("arm_CTRL")       # 존재하는 transform이면 True
-            manager.is_dag("arm_weight_BC")  # blendColors이면 False
-        """
-        if not cmds.objExists(node_name):
-            print("Warning: '{}' 오브젝트가 존재하지 않습니다.".format(node_name))
-            return False
-
-        inherited_types = cmds.nodeType(node_name, inherited=True)
-
-        return "dagNode" in inherited_types
-
-
-class followManager():
-    def __init__(self):
-        pass
-
-
-
-class chainConnectManager():
+class chainConnectManager(nodeUtility):
     """서로 다른 체인의 소스 오브젝트와 최종 연결 대상을 매핑하고 연결한다.
 
     FK/IK, Bend 등 조인트 개수가 서로 다른 리깅 체인의 결과를 하나의 Detail
@@ -6886,7 +6263,7 @@ class chainConnectManager():
     사용자가 자유롭게 지정하며 destination_object와 scale_node는 예약 키이다.
     Scale 값은 기본값 1을 기준으로 변화량을 합산하므로 중립 Scale이 유지된다.
     """
-    def __init__(self):
+    def __init__(self, prefix_string=None):
         """체인 간 연결 정보를 저장할 기본 작업계획을 초기화한다.
 
         Attributes:
@@ -6901,10 +6278,7 @@ class chainConnectManager():
             manager = chainConnectManager()
             print(manager.connect_plans)  # {}
         """
-        try:
-            self.string_type = basestring
-        except NameError:
-            self.string_type = str
+        super().__init__(prefix_string)
 
         self.connect_plans = {}
         self.section_part ={
@@ -7030,9 +6404,9 @@ class chainConnectManager():
 
         #12.23 검증 후 수정
         if not key_name.strip():
-            raise ValueError(u"> chainConnectManager.{} : key_name이 비어 있습니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : key_name이 비어 있습니다.".format(method_name))
         if key_name in self.section_part:
-            raise ValueError(u"> chainConnectManager.{} : {}는 기본 키이므로 변경할 수 없습니다.".format(method_name, key_name))
+            raise ValueError(self.prefix_string + u"{} : {}는 기본 키이므로 변경할 수 없습니다.".format(method_name, key_name))
 
         if value_name is not None:
             self._check_item(
@@ -7092,15 +6466,15 @@ class chainConnectManager():
         )
         #12.23 검증 후 수정
         if not node_name.strip():
-            raise ValueError(u"> chainConnectManager.{} : node_name이 비어 있습니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : node_name이 비어 있습니다.".format(method_name))
         #12.23 검증 후 수정
         if self.connect_plans[destination_object]["matrix_plan"].get("scale"):
-            raise ValueError(u"> chainConnectManager.{} : {}의 Matrix Scale 연결과 충돌합니다.".format(method_name, destination_object))
+            raise ValueError(self.prefix_string + u"{} : {}의 Matrix Scale 연결과 충돌합니다.".format(method_name, destination_object))
         for target, data in self.connect_plans.items():
             if target != destination_object and data.get("scale_node") == node_name:
-                raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Scale 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+                raise ValueError(self.prefix_string + u"{} : {}는 {}의 Scale 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
             if node_name in (data["matrix_plan"].get("multMatrix_node"), data["matrix_plan"].get("decomposeMatrix_node")):  #12.23 검증 후 수정
-                raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Matrix 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+                raise ValueError(self.prefix_string + u"{} : {}는 {}의 Matrix 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
 
         self.connect_plans[destination_object].update(
                 {"scale_node" : node_name}
@@ -7131,7 +6505,7 @@ class chainConnectManager():
         self._check_item(
             item=  multMatrix_name,
             method_name=  method_name,
-            var_string= "multMatrix_name", 
+            var_string= "multMatrix_name",
             check_exist=False,
             check_str= True,
             check_None= True,
@@ -7141,7 +6515,7 @@ class chainConnectManager():
         self._check_item(
             item=  decomposeMatrix_node,
             method_name=  method_name,
-            var_string= "decomposeMatrix_node", 
+            var_string= "decomposeMatrix_node",
             check_exist=False,
             check_str= True,
             check_None= True,
@@ -7150,16 +6524,16 @@ class chainConnectManager():
         )
         #12.23 검증 후 수정
         if not multMatrix_name.strip() or not decomposeMatrix_node.strip():
-            raise ValueError(u"> chainConnectManager.{} : Matrix 노드 이름이 비어 있습니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : Matrix 노드 이름이 비어 있습니다.".format(method_name))
         #12.23 검증 후 수정
         if multMatrix_name == decomposeMatrix_node:
-            raise ValueError(u"> chainConnectManager.{} : multMatrix와 decomposeMatrix의 이름은 서로 달라야 합니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : multMatrix와 decomposeMatrix의 이름은 서로 달라야 합니다.".format(method_name))
         for target, data in self.connect_plans.items():
             for node_name in (multMatrix_name, decomposeMatrix_node):
                 if data.get("scale_node") == node_name:
-                    raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Scale 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+                    raise ValueError(self.prefix_string + u"{} : {}는 {}의 Scale 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
                 if target != destination_object and node_name in (data["matrix_plan"].get("multMatrix_node"), data["matrix_plan"].get("decomposeMatrix_node")):
-                    raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Matrix 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+                    raise ValueError(self.prefix_string + u"{} : {}는 {}의 Matrix 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
         self.connect_plans[destination_object]["matrix_plan"]["multMatrix_node"] = multMatrix_name
         self.connect_plans[destination_object]["matrix_plan"]["decomposeMatrix_node"] = decomposeMatrix_node
 
@@ -7199,31 +6573,31 @@ class chainConnectManager():
         """
         method_name = "define_matrix_setting"
         self._check_key_dict(destination_object , self.connect_plans ,  method_name , True)
-        for task_name, task in [("set_translate",set_translate) , ("set_rotate",set_rotate) , ("set_scale",set_scale)]: 
+        for task_name, task in [("set_translate",set_translate) , ("set_rotate",set_rotate) , ("set_scale",set_scale)]:
             self._bool_raise(
                 task , method_name
             )
         if not isinstance(matrix_type , self.string_type):
             raise ValueError(u">  chainConnectManager.{} : matrix_type 는 문자열만 입력 가능합니다.".format(method_name))
         if not matrix_type in self.matrix_types :
-            raise ValueError(u"> chainConnectManager.{} : matrix_type 는 {} 중 하나이어야합니다." .format(method_name , self.matrix_types))
+            raise ValueError(self.prefix_string + u"{} : matrix_type 는 {} 중 하나이어야합니다." .format(method_name , self.matrix_types))
         #12.23 검증 후 수정
         if set_scale and self.connect_plans[destination_object].get("scale_node"):
-            raise ValueError(u"> chainConnectManager.{} : {}의 plusMinusAverage Scale 연결과 충돌합니다.".format(method_name, destination_object))
-        
+            raise ValueError(self.prefix_string + u"{} : {}의 plusMinusAverage Scale 연결과 충돌합니다.".format(method_name, destination_object))
+
         '''
-        self.connect_plans[destination_object]["translate"] = set_translate 
-        self.connect_plans[destination_object]["rotate"] = set_rotate 
+        self.connect_plans[destination_object]["translate"] = set_translate
+        self.connect_plans[destination_object]["rotate"] = set_rotate
         self.connect_plans[destination_object]["scale"] = set_scale
         self.connect_plans[destination_object]["source_matrix_type"] = matrix_type
         '''
         #12.23 검증 후 수정
         if source_keys is not None:
             if not isinstance(source_keys, (list, tuple)):
-                raise ValueError(u"> chainConnectManager.{} : source_keys는 list 또는 tuple이어야 합니다.".format(method_name))
+                raise ValueError(self.prefix_string + u"{} : source_keys는 list 또는 tuple이어야 합니다.".format(method_name))
             for source_key in source_keys:
                 if not isinstance(source_key, self.string_type) or source_key not in self.same_key_sets:
-                    raise ValueError(u"> chainConnectManager.{} : {!r}는 등록된 소스 키가 아닙니다.".format(method_name, source_key))
+                    raise ValueError(self.prefix_string + u"{} : {!r}는 등록된 소스 키가 아닙니다.".format(method_name, source_key))
             source_keys = list(source_keys)
 
         self.connect_plans[destination_object]["matrix_plan"].update({
@@ -7270,10 +6644,10 @@ class chainConnectManager():
         self._check_key_dict(destination_object, self.connect_plans, method_name, True)
 
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
-            raise ValueError(u"> chainConnectManager.{} : index는 0 이상의 정수여야 합니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : index는 0 이상의 정수여야 합니다.".format(method_name))
 
         if (value is None) == (source is None):
-            raise ValueError(u"> chainConnectManager.{} : value 또는 source 중 하나만 입력해야 합니다.".format(method_name))
+            raise ValueError(self.prefix_string + u"{} : value 또는 source 중 하나만 입력해야 합니다.".format(method_name))
 
         data = {"index": index}
 
@@ -7281,7 +6655,7 @@ class chainConnectManager():
             if isinstance(value, om.MMatrix):
                 value = list(value)
             if not isinstance(value, (list, tuple)) or len(value) != 16:
-                raise ValueError(u"> chainConnectManager.{} : value는 16개의 숫자로 구성된 Matrix여야 합니다.".format(method_name))
+                raise ValueError(self.prefix_string + u"{} : value는 16개의 숫자로 구성된 Matrix여야 합니다.".format(method_name))
             for element in value:
                 self._float_raise(element, method_name)
             data["value"] = list(value)
@@ -7296,7 +6670,7 @@ class chainConnectManager():
                 run_raise=True
             )
             if "." not in source or cmds.getAttr(source, type=True) not in ("matrix", "fltMatrix"):
-                raise ValueError(u"> chainConnectManager.{} : {}는 Matrix 플러그여야 합니다.".format(method_name, source))
+                raise ValueError(self.prefix_string + u"{} : {}는 Matrix 플러그여야 합니다.".format(method_name, source))
             data["source"] = source
 
         extra_matrix = self.connect_plans[destination_object]["matrix_plan"]["extra_matrix"]
@@ -7306,9 +6680,6 @@ class chainConnectManager():
                 return
 
         extra_matrix.append(data)
-
-
-
 
     def check_plan(self , run_print = True):
         """현재 등록된 연결 계획을 정렬된 문자열 표로 구성한다.
@@ -7339,7 +6710,7 @@ class chainConnectManager():
         """
         method_name = "check_plan"
 
-        
+
 
         columns = ["destination_object"] #열 방향 ↓
         rows = [] #행 방향 →
@@ -7355,17 +6726,17 @@ class chainConnectManager():
         for data in self.connect_plans.values():
             row = [str(data.get(key)) for key in columns]
             rows.append(row)
-        
+
         for i, column in enumerate(columns):
             width = max([len(column)] + [len(row[i]) for row in rows])
             widths.append(width)
         #[("fkik", 8), ("bend", 9)]
-        
+
         lines = [
                 " | ".join(column.ljust(width) for column, width in zip(columns, widths)),
                 "-+-".join("-" * width for width in widths)
             ]
-        
+
         for row in rows:
             lines.append(
                 " | ".join(value.ljust(width) for value, width in zip(row, widths))
@@ -7425,7 +6796,7 @@ class chainConnectManager():
         지정한 행렬을 그대로 사용한다. 좌표계에 필요한 보정 행렬 및
         연결 순서는 사용자가 작업계획에서 결정한다.
         """
-        method_name = "build_multMatrix" 
+        method_name = "build_multMatrix"
 
         main_data = self.connect_plans
         same_keys = self.source_key_order  #12.23 검증 후 수정
@@ -7451,7 +6822,7 @@ class chainConnectManager():
             if not any((exist_multi_matrix, exist_decomposeMatrix, matrix_type)):
                 continue
             if not all((exist_multi_matrix, exist_decomposeMatrix, matrix_type)):
-                raise ValueError(u"> chainConnectManager.{} : {}의 Matrix 작업계획이 완성되지 않았습니다.".format(method_name, key))
+                raise ValueError(self.prefix_string + u"{} : {}의 Matrix 작업계획이 완성되지 않았습니다.".format(method_name, key))
 
             source_keys = data["matrix_plan"].get("source_keys")
             if source_keys is None:
@@ -7460,9 +6831,9 @@ class chainConnectManager():
             get_values_items = [ data.get(key, None) for key in source_keys if data.get(key) is not None ]
             for item in get_values_items:
                 if not cmds.objExists(item):
-                    raise ValueError(u"> chainConnectManager.{} : {}의 소스 {}가 씬에 존재하지 않습니다.".format(method_name, destination, item))
-        
-            
+                    raise ValueError(self.prefix_string + u"{} : {}의 소스 {}가 씬에 존재하지 않습니다.".format(method_name, destination, item))
+
+
             '''
             cnt_source_mult_matrix = [ ("{}.{}" .format(item , matrix_type) ,"matrixIn[{}]".format(i) )  for  i , item in enumerate(get_values_items) if not item is None]
             '''
@@ -7473,7 +6844,7 @@ class chainConnectManager():
             for matrix_data in sorted(extra_matrix, key=lambda x: x["index"]):
                 index = matrix_data["index"]
                 if index > len(matrix_items):
-                    raise ValueError(u"> chainConnectManager.{} : {}의 Matrix 추가 인덱스 {}가 범위를 벗어났습니다.".format(method_name, destination, index))
+                    raise ValueError(self.prefix_string + u"{} : {}의 Matrix 추가 인덱스 {}가 범위를 벗어났습니다.".format(method_name, destination, index))
                 matrix_items.insert(index, matrix_data)
 
             cnt_source_mult_matrix = []
@@ -7490,16 +6861,16 @@ class chainConnectManager():
             #12.23 검증 후 수정
             for source_plug, input_attr in cnt_source_mult_matrix:
                 if not cmds.objExists(source_plug):
-                    raise ValueError(u"> chainConnectManager.{} : {}는 존재하지 않습니다.".format(method_name, source_plug))
+                    raise ValueError(self.prefix_string + u"{} : {}는 존재하지 않습니다.".format(method_name, source_plug))
             cnt_destination_decompose_data = []
             for  destination_attr , source_attr in cnt_destiontion_decompose_task:
                 if data["matrix_plan"].get(source_attr) == True:  #12.23 검증 후 수정
                     cnt_destination_decompose_data.append(
                         (destination_attr , "{}.{}".format(destination , source_attr) )  #12.23 검증 후 수정
                     )
-            
 
-            
+
+
             if cmds.objExists(exist_multi_matrix) and cmds.objectType(data["matrix_plan"].get("multMatrix_node" )) == "multMatrix":  #12.23 검증 후 수정
                 indices = cmds.getAttr(exist_multi_matrix + ".matrixIn", multiIndices=True) or []
                 old_source_attr = [(None , "matrixIn[{}]" .format(num)) for num in indices ] if indices else []
@@ -7591,7 +6962,7 @@ class chainConnectManager():
 
 
 
-    
+
 
     def build_plusMinusAverage_scale(self):
         """등록된 여러 소스의 Scale 변화량을 합산하여 대상의 Scale을 구동한다.
@@ -7658,12 +7029,12 @@ class chainConnectManager():
             get_values_items = [ data.get(key, None) for key in same_keys if data.get(key) is not None ]
             for item in get_values_items:
                 if not cmds.objExists(item):
-                    raise ValueError(u"> chainConnectManager.{} : {}의 소스 {}가 씬에 존재하지 않습니다.".format(method_name, destination, item))
+                    raise ValueError(self.prefix_string + u"{} : {}의 소스 {}가 씬에 존재하지 않습니다.".format(method_name, destination, item))
             exist_destination = cmds.attributeQuery("scale" ,node = destination , ex =1)
-            
+
 
             if exist_destination:
-                
+
                 pre_cnt_data = [item + ".scale" for item in get_values_items if cmds.attributeQuery("scale" , node = item , ex =1) and not item is None]
                 scaleLength = len(pre_cnt_data)
 
@@ -7725,16 +7096,6 @@ class chainConnectManager():
                 if result["error"]:
                     raise RuntimeError(u"\n".join(result["error"]))
 
-                    
-
-
-
-                
-
-                
-
-
-
 
 
 
@@ -7775,15 +7136,15 @@ class chainConnectManager():
         error = ""
 
         if not isinstance(dict_data, dict):
-            error = u"> chainConnectManager.{} : dict_data는 dict 자료형이어야 합니다.".format(method_name)
+            error = self.prefix_string + u"{} : dict_data는 dict 자료형이어야 합니다.".format(method_name)
 
         #12.23 검증 후 수정
         else:
             try:
                 if key_name not in dict_data:
-                    error = u"> chainConnectManager.{} : {} 키가 존재하지 않습니다.".format(method_name, key_name)
+                    error = self.prefix_string + u"{} : {} 키가 존재하지 않습니다.".format(method_name, key_name)
             except TypeError:
-                error = u"> chainConnectManager.{} : {!r}는 딕셔너리 키로 사용할 수 없습니다.".format(method_name, key_name)
+                error = self.prefix_string + u"{} : {!r}는 딕셔너리 키로 사용할 수 없습니다.".format(method_name, key_name)
 
         if error:
             if run_raise:
@@ -7791,585 +7152,3 @@ class chainConnectManager():
             return False
 
         return True
-
-        
-
-
-    def _copy_data(self, data):
-        """딕셔너리나 목록을 내부 항목까지 복사한다.
-
-        연결 대상별로 section_part 등의 기본 계획을 복사할 때 사용한다.
-        복사본에 체인 이름이나 연결 설정을 추가해도 원본과 다른 계획에 영향을 주지 않는다.
-
-        Args:
-            data (object): 복사할 값. 일반적으로 작업계획의 기본 딕셔너리.
-
-        Returns:
-            object: 원본과 별도로 수정할 수 있는 깊은 복사본.
-
-        Example:
-            plan = self._copy_data(self.section_part)
-            plan["destination_object"] = "detail_shoulder1"
-
-            # self.section_part의 destination_object는 None으로 유지된다.
-        """
-        return copy.deepcopy(data)
-
-    def _float_raise(self , value , method_name):
-        """연결 계획의 숫자 입력값이 int 또는 float인지 검사한다.
-
-        정수와 실수를 허용한다. Python에서 True와 False는 숫자처럼 계산할 수
-        있지만 이 검사는 두 값을 제외한다. ``0``은 유효한 숫자다.
-
-        Args:
-            value (object): 검사할 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 값이 int 또는 float가 아니거나 bool인 경우.
-
-        Examples:
-            self._float_raise(0, "example")
-            self._float_raise(2.5, "example")
-            self._float_raise(True, "example")  # ValueError
-        """
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(u"> chainConnectManager.{} : value는 int 또는 float여야 합니다. 입력값: {!r}".format(method_name, value))
-
-    def _bool_raise(self , names , method_name):
-        """값이 True 또는 False인지 확인한다.
-
-        ``1``, ``0``, ``'True'``는 각각 숫자나 문자열이므로 이 검사를 통과하지 않는다.
-
-        Args:
-            names (object): 검사할 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 값이 bool 타입이 아닌 경우.
-
-        Examples:
-            self._bool_raise(True, "example")
-            self._bool_raise(False, "example")
-            self._bool_raise(1, "example")  # ValueError
-        """
-
-        if not isinstance(names , bool):
-            raise ValueError(u"> chainConnectManager.{} : bool(True 또는 False) 자료형만 입력할 수 있습니다. 입력값: {!r}".format(method_name, names))
-
-    def _check_item(self, item , method_name , var_string , check_None = True , check_exist = True, check_str =True, run_print = True , run_raise = False):
-        """입력값을 검사하고 발견한 첫 오류를 문자열로 돌려준다.
-
-        None, 문자열 타입, Maya 객체 존재 여부 순서로 검사한다. 첫 오류에서
-        메시지를 만들고, 다음 검사를 건너뛴다. 여러 항목의 오류를 모으려면
-        ``run_print=False, run_raise=False``로 호출하면 된다.
-
-        Args:
-            item (object): 검사할 Maya 노드 이름, 플러그 또는 일반 값.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            var_string (str): 검사할 항목의 이름. 예를 들어 ``'destination_object'``.
-            check_None (bool): True이면 ``None``을 오류로 처리한다.
-            check_exist (bool): True이면 Maya의 ``objExists()``로 존재 여부를 확인한다.
-                존재 검사를 켜면 입력값이 문자열인지도 먼저 확인한다.
-            check_str (bool): True이면 입력값이 문자열인지 검사한다.
-            run_print (bool): True이면 오류 메시지를 출력한다. 예외 옵션이 우선한다.
-            run_raise (bool): True이면 오류가 생길 때 ValueError를 발생시킨다.
-
-        Returns:
-            str: 검사에 실패하면 첫 오류 메시지. 모두 통과하면 빈 문자열 ``''``.
-
-        Raises:
-            ValueError: 검사에 실패했고 ``run_raise``가 True인 경우.
-
-        Examples:
-            # 이미 존재해야 하는 대상 검증. 오류 문자열만 반환한다.
-            message = self._check_item(
-                "detail_shoulder1", "example", "destination_object",
-                run_print=False, run_raise=False
-            )
-
-            # 사용자 정의 체인 이름 검증. 씬에 존재할 필요는 없다.
-            self._check_item(
-                "shoulder_bend", "example", "chain_name",
-                check_exist=False, run_raise=True
-            )
-
-            # None을 검사하여 오류 메시지를 얻는다.
-            message = self._check_item(
-                None, "example", "destination_object", run_print=False
-            )
-
-        check_None=False이어도 문자열 또는 존재 검사가 활성화되어 있으면
-        None은 해당 검사에서 실패한다. 문자열 검사는 타입만 확인하므로
-        빈 문자열이나 공백에 대한 검사는 필요한 호출부에서 수행한다.
-        """
-        print_string = ""
-
-        if check_None and item is None:
-            print_string = u"> chainConnectManager.{} : {} 값이 None입니다.".format(method_name, var_string)
-        elif (check_str or check_exist) and not isinstance(item, self.string_type):
-            print_string = u"> chainConnectManager.{} : {}는 문자열이어야 합니다. 입력값: {!r}".format(method_name, var_string, item)
-        elif check_exist and not cmds.objExists(item):
-            print_string = u"> chainConnectManager.{} : {}에 지정한 {!r} 오브젝트 또는 플러그가 존재하지 않습니다.".format(method_name, var_string, item)
-
-
-        if print_string:
-            if run_raise:
-                raise ValueError(print_string)
-            if run_print:
-                print(print_string)
-
-
-        return print_string
-
-    def _exist_object_raise(self , item,  method_name , check_exist = True , check_str = True):
-        """문자열인지 또는 Maya 씬에 존재하는지 검사하고 실패 시 예외를 낸다.
-
-        체인 이름이나 생성 예정 노드처럼 문자열만 검사할 때는
-        ``check_exist=False``로 호출한다. 실제 연결에 사용할 소스 및 대상
-        오브젝트나 플러그는 존재 검사도 사용한다.
-
-        Args:
-            item (object): 검사할 이름. 플러그 예시는 ``'bend_shoulder1.scaleX'``.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            check_exist (bool): True이면 Maya 씬에서 해당 이름을 찾는다.
-            check_str (bool): True이면 입력값이 문자열인지 확인한다.
-
-        Returns:
-            None: 별도 값을 반환하지 않는다.
-
-        Raises:
-            ValueError: 켜져 있는 검사 조건을 만족하지 못한 경우.
-
-        Examples:
-            self._exist_object_raise("detail_shoulder1", "example")
-            self._exist_object_raise("shoulder_bend", "example", False, True)
-
-        첫 번째 예제는 대상 오브젝트의 존재 여부도 검사한다.
-        두 번째 예제는 사용자 정의 체인 이름의 문자열 타입만 검사한다.
-        """
-
-        if check_str:
-            if not isinstance(item, self.string_type):
-                raise ValueError(u"> chainConnectManager.{} : 입력값은 문자열이어야 합니다. 입력값: {!r}".format(method_name, item))
-        if check_exist:
-            if not cmds.objExists(item ):
-                raise ValueError(u"> chainConnectManager.{} : {!r} 오브젝트 또는 플러그가 존재하지 않습니다.".format(method_name, item))
-
-    
-
-    def _create_node(self, names, node_type, method_name, set_value_dict=None,
-                     cnt_source_list=None, cnt_destination_list=None):
-        """Maya 노드를 만들고 속성값과 입출력 연결을 설정한다.
-
-        Maya가 반환하는 실제 이름으로 속성과 연결을 설정한다. 요청한 이름이
-        이미 있으면 Maya가 새로 붙인 이름이 반환된다.
-
-        Args:
-            names (str): Maya에 요청할 노드 이름.
-            node_type (str): Maya 노드 타입. 예를 들어 "multiplyDivide" 또는 "setRange".
-            method_name (str): 오류 메시지에 표시할 호출자 이름.
-            set_value_dict (dict, optional): 속성 이름과 초기값 계획.
-                예를 들어 {"input1X": {"value": 5}}.
-            cnt_source_list (list, optional): (외부 출력 플러그, 새 노드의 입력 속성) 목록.
-            cnt_destination_list (list, optional): (새 노드의 출력 속성, 외부 입력 플러그) 목록.
-
-        Returns:
-            tuple: 실제 노드 이름과 작업 결과. 결과 형식은
-                self._set_attr_connect_node()와 같다. 개별 설정이나 연결
-                오류는 결과의 "error"에 기록된다.
-
-        Raises:
-            ValueError: 요청한 이름이나 타입이 비었거나 Maya가 타입을 인식하지 못할 때.
-            TypeError: 속성 설정 계획 또는 연결 계획의 자료형이 잘못됐을 때.
-            RuntimeError: Maya에서 노드를 생성할 수 없을 때.
-
-        Example:
-            node, result = self._create_node(
-                names="shoulder1_scale_PMA",
-                node_type="plusMinusAverage",
-                method_name="build_plusMinusAverage_scale",
-                set_value_dict={
-                    "operation": {"value": 1},
-                    "input3D[2].input3Dx": {"value": -1},
-                    "input3D[2].input3Dy": {"value": -1},
-                    "input3D[2].input3Dz": {"value": -1}
-                },
-                cnt_source_list=[("fkik_shoulder.scale", "input3D[0]"),
-                                 ("bend_shoulder1.scale", "input3D[1]")],
-                cnt_destination_list=[("output3D", "detail_shoulder1.scale")]
-            )
-            if result["error"]:
-                raise RuntimeError(u"\\n".join(result["error"]))
-
-        노드 생성만 필요하면 세 선택 인자를 생략하거나 None으로 전달한다.
-        이름이 이미 존재하더라도 새 노드를 생성하는 명령이므로 기존 노드를
-        재사용하려면 _set_attr_connect_node()를 사용한다.
-        """
-        for arg_name, arg_value in (("names", names), ("node_type", node_type)):
-            if not isinstance(arg_value, self.string_type) or not arg_value.strip():
-                raise ValueError( u"> chainConnectManager.{} : {}는 비어 있지 않은 문자열이어야 합니다.".format(method_name, arg_name) )  #12.23 검증 후 수정
-
-        # 계획 자료형이 잘못되면 씬에 노드를 추가하기 전에 중단한다.
-        self._validate_attr_connect_options(
-            method_name, set_value_dict, cnt_source_list, cnt_destination_list
-        )
-        node = cmds.createNode(node_type, name=names)
-        actual_type = cmds.nodeType(node)
-        # Maya가 등록되지 않은 타입 대신 만든 임시 노드를 지운다.
-        if actual_type in ("unknown", "unknownDag", "unknownTransform") and not actual_type == node_type:
-            cmds.delete(node)
-            raise ValueError(u"> chainConnectManager.{} : {}는 등록된 Maya 노드 타입이 아닙니다.".format(method_name, node_type))
-
-        return self._set_attr_connect_node(
-            node,
-            method_name,
-            set_value_dict=set_value_dict,
-            cnt_source_list=cnt_source_list,
-            cnt_destination_list=cnt_destination_list,
-        )
-
-
-    def _break_connect_node(self, node, method_name, brk_sources_list=None,
-                            brk_destionation_list=None):
-        """지정한 Maya 노드의 입력 및 출력 연결을 해제한다.
-
-        지정한 노드의 속성을 기준으로 들어오는 연결과 나가는 연결을 각각
-        해제할 수 있다. 속성 이름 앞에는 node가 자동으로 붙으며, 외부
-        플러그는 "노드이름.속성" 형식으로 전달한다.
-
-        Args:
-            node (str): 연결을 해제할 기준 노드. 이름이 중복되면 전체 경로로 지정한다.
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            brk_sources_list (list, optional): (외부 출력 플러그, 기준 노드의 입력 속성)
-                쌍의 목록. 외부 출력 플러그를 None으로 지정하면 해당 입력 속성에
-                연결된 소스를 찾아 해제한다.
-            brk_destionation_list (list, optional): (기준 노드의 출력 속성, 외부 입력 플러그)
-                쌍의 목록. 외부 입력 플러그를 None으로 지정하면 해당 출력 속성에
-                연결된 모든 대상을 찾아 해제한다.
-
-        Returns:
-            dict: 노드 이름(name), 노드 타입(node_type), 해제에 성공한 외부
-                출력 플러그 목록(break_sources), 외부 입력 플러그 목록
-                (braek_destinations), 오류 메시지 목록(error).
-
-        Raises:
-            ValueError: 노드 이름이 유효하지 않거나 노드를 하나로 찾을 수 없을 때,
-                또는 연결 목록이 list 자료형이 아닐 때.
-
-        Examples:
-            1. 특정 입력 및 출력 연결만 해제한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[("rig_CTRL.scaleX", "input2X")],
-                    brk_destionation_list=[("outputX", "arm_JNT.translateX")]
-                )
-
-            위 연결들이 존재하여 정상적으로 해제되면 반환값은 다음과 같다.
-
-                {
-                    "name": "arm_length_md",
-                    "node_type": "multiplyDivide",
-                    "break_sources": ["rig_CTRL.scaleX"],
-                    "braek_destinations": ["arm_JNT.translateX"],
-                    "error": []
-                }
-
-            2. 외부 플러그 이름을 모를 때 해당 속성의 연결을 자동으로 찾아 해제한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[(None, "input1X"), (None, "input2X")],
-                    brk_destionation_list=[("outputX", None)]
-                )
-
-            input1X, input2X의 입력 연결과 outputX의 모든 출력 연결을 해제한다.
-            지정하지 않은 속성의 연결은 유지한다.
-
-            3. 입력 연결만 해제하고 출력 연결은 유지한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=[(None, "input2X")],
-                    brk_destionation_list=None
-                )
-
-            arm_length_md.input2X에 들어오는 연결을 찾아 해제한다.
-
-            4. 출력 연결만 해제하고 입력 연결은 유지한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=None,
-                    brk_destionation_list=[("outputX", None)]
-                )
-
-            arm_length_md.outputX에서 나가는 모든 연결을 해제한다.
-
-            5. 입력과 출력 목록을 모두 None으로 지정한다.
-
-                result = self._break_connect_node(
-                    node="arm_length_md",
-                    method_name="build",
-                    brk_sources_list=None,
-                    brk_destionation_list=None
-                )
-
-            노드 정보만 반환하며 어떠한 연결도 해제하지 않는다.
-
-        연결 목록 자체가 None 또는 빈 리스트이면 해당 방향은 처리하지 않는다.
-        튜플 안의 None은 외부 플러그 위치에만 사용한다.
-        자동 탐색 시 연결이 없으면 건너뛴다. 항목별 검증이나 해제에 실패하면
-        error에 기록하고 다음 항목을 계속 처리한다.
-        """
-        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
-            raise ValueError( u"> chainConnectManager.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
-
-        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
-        if not len(node_matches) == 1:
-            raise ValueError( u"> chainConnectManager.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
-
-        for arg_name, items in (
-            ("brk_sources_list", brk_sources_list),
-            ("brk_destionation_list", brk_destionation_list),
-        ):
-            if items is not None and not isinstance(items, list):
-                raise ValueError( u"> chainConnectManager.{} : {}는 list 자료형이어야 합니다.".format(method_name, arg_name) )
-
-        node = node_matches[0]
-        print_result = {
-            "name": node,
-            "node_type": cmds.nodeType(node),
-            "break_sources": [],
-            "braek_destinations": [],
-            "error": [],
-        }
-
-        def _exist_dot(item):
-            return isinstance(item, self.string_type) and "." in item
-
-        def record_error(error):
-            message = u"> chainConnectManager.{} : 오류 내용 {}".format(method_name, error)
-            print_result["error"].append(message)
-
-        for source_item in brk_sources_list or []:
-            try:
-                if not isinstance(source_item, (tuple, list)) or not len(source_item) == 2:
-                    raise ValueError( u"brk_sources_list : {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
-                source_plug, node_attr = source_item
-                node_plug = "{}.{}".format(node, node_attr)
-                if not cmds.objExists(node_plug):
-                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
-
-                if source_plug is None:
-                    break_sources = cmds.listConnections(node_plug, s=True, d=False, p=True) or []
-                elif _exist_dot(source_plug) and cmds.objExists(source_plug):
-                    break_sources = [source_plug]
-                else:
-                    raise ValueError(u"{}는 유효한 외부 출력 플러그가 아닙니다.".format(source_plug))
-            except (RuntimeError, TypeError, ValueError) as error:
-                record_error(error)
-                continue
-
-            for break_source in break_sources:
-                try:
-                    cmds.disconnectAttr(break_source, node_plug)
-                except RuntimeError as error:
-                    record_error(error)
-                else:
-                    print_result["break_sources"].append(break_source)
-
-        for destination_item in brk_destionation_list or []:
-            try:
-                if not isinstance(destination_item, (tuple, list)) or not len(destination_item) == 2:
-                    raise ValueError( u"brk_destionation_list : {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
-                node_attr, destination_plug = destination_item
-                node_plug = "{}.{}".format(node, node_attr)
-                if not cmds.objExists(node_plug):
-                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
-
-                if destination_plug is None:
-                    break_destionations = cmds.listConnections(node_plug, s=False, d=True, p=True) or []
-                elif _exist_dot(destination_plug) and cmds.objExists(destination_plug):
-                    break_destionations = [destination_plug]
-                else:
-                    raise ValueError(u"{}는 유효한 외부 입력 플러그가 아닙니다.".format(destination_plug))
-            except (RuntimeError, TypeError, ValueError) as error:
-                record_error(error)
-                continue
-
-            for break_destionation in break_destionations:
-                try:
-                    cmds.disconnectAttr(node_plug, break_destionation)
-                except RuntimeError as error:
-                    record_error(error)
-                else:
-                    print_result["braek_destinations"].append(break_destionation)
-
-        return print_result
-
-    def _set_attr_connect_node(self, node, method_name, set_value_dict=None,
-                               cnt_source_list=None, cnt_destination_list=None):
-        """기존 Maya 노드의 속성값을 설정하고 입력과 출력을 연결한다.
-
-        속성값, 입력 연결, 출력 연결 순서로 작업한다. 연결할 때 대상 속성에
-        기존 입력이 있으면 새 입력으로 교체한다. 개별 작업이 실패하면
-        오류를 결과에 남기고 다음 항목을 처리한다.
-
-        Args:
-            node (str): 씬에 존재하는 노드 이름. 이름이 겹치면 전체 경로를 전달한다.
-            method_name (str): 오류 메시지에 표시할 호출자 이름.
-            set_value_dict (dict, optional): 이 노드의 속성 이름을 키로 쓴다.
-                각 값은 {"value": 값}이고 Maya 타입이 필요하면 "type"을 추가한다.
-                예를 들어 {"input1": {"value": (1, 2, 3), "type": "float3"}}.
-            cnt_source_list (list, optional): (외부 출력 플러그, 이 노드 입력 속성)
-                쌍의 목록. 예를 들어 [("rig_CTRL.scaleX", "input2X")].
-            cnt_destination_list (list, optional): (이 노드 출력 속성, 외부 입력 플러그)
-                쌍의 목록. 예를 들어 [("outputX", "arm_JNT.translateX")].
-
-        Returns:
-            tuple: (node, print_result). 결과에는 노드 이름과 타입, 설정한 값,
-                입력과 출력 연결, 오류 목록이 들어 있다. sources와 destinations는
-                출발 플러그마다 연결에 성공한 대상 플러그를 리스트로 기록한다.
-                연결 요청이 없어도 같은 형식으로 반환한다.
-
-        Raises:
-            ValueError: node가 씬에 있는 노드 하나를 가리키지 않을 때.
-            TypeError: 속성 설정 계획이 딕셔너리가 아니거나 연결 계획이 목록이 아닐 때.
-
-        Example:
-            node, result = self._set_attr_connect_node(
-                node="shoulder1_scale_PMA",
-                method_name="build_plusMinusAverage_scale",
-                set_value_dict={"operation": {"value": 1}},
-                cnt_source_list=[("fkik_shoulder.scale", "input3D[0]")],
-                cnt_destination_list=[("output3D", "detail_shoulder1.scale")]
-            )
-            if result["error"]:
-                raise RuntimeError(u"\\n".join(result["error"]))
-
-        설정값, 입력 연결, 출력 연결은 각각 None을 지정하여 생략할 수 있다.
-        오류가 발생해도 이전에 성공한 작업은 되돌리지 않는다.
-        """
-        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
-            raise ValueError( u"> chainConnectManager.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
-        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
-        if not len(node_matches) == 1:
-            raise ValueError( u"> chainConnectManager.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
-        self._validate_attr_connect_options(method_name, set_value_dict, cnt_source_list, cnt_destination_list)
-
-        print_result = {
-            "name": node,
-            "node_type": cmds.nodeType(node_matches[0]),
-            "set_attr": {},
-            "sources": {},
-            "destinations": {},
-            "error": [],
-        }
-        compound_types = (
-            "double2", "double3",
-            "float2", "float3",
-            "long2", "long3",
-            "short2", "short3",
-        )
-
-        def record_error(error):
-            message = u"> chainConnectManager.{} : 오류 내용 {}".format(method_name, error)
-            print(message)
-            print_result["error"].append(message)
-
-        # 속성값을 먼저 설정해 연결 전의 초기값을 지정한다.
-        for input_attr, attr_data in (set_value_dict or {}).items():
-            try:
-                if not isinstance(attr_data, dict):
-                    raise TypeError(u"{} : dict 자료형이어야 합니다.".format(input_attr))
-                if "value" not in attr_data:
-                    raise ValueError(u"{} : value가 정의되지 않았습니다.".format(input_attr))
-
-                set_value = attr_data["value"]
-                set_type = attr_data.get("type")
-                flags = {"type": set_type} if set_type else {}
-                key_data = "{}.{}".format(node, input_attr)
-                if set_type in compound_types:
-                    cmds.setAttr(key_data, *set_value, **flags)
-                else:
-                    cmds.setAttr(key_data, set_value, **flags)
-                print_result["set_attr"][key_data] = set_value
-            except Exception as error:
-                record_error(error)
-
-        # 외부 출력은 전체 플러그로 받고, 이 노드의 입력에는 이름과 점을 붙인다.
-        for source_item in cnt_source_list or []:
-            try:
-                if not isinstance(source_item, (list, tuple)) or not len(source_item) == 2:
-                    raise ValueError( u"cnt_source_list: {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
-                source_obj_attr, node_attr = source_item
-                value_data = "{}.{}".format(node, node_attr)
-                cmds.connectAttr(source_obj_attr, value_data, force=True)
-                print_result["sources"].setdefault(source_obj_attr, []).append(value_data)
-            except Exception as error:
-                record_error(error)
-
-        # 이 노드의 출력에는 이름과 점을 붙이고, 외부 입력은 전달받은 플러그를 쓴다.
-        for destination_item in cnt_destination_list or []:
-            try:
-                if not isinstance(destination_item, (list, tuple)) or not len(destination_item) == 2:
-                    raise ValueError( u"cnt_destination_list: {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
-                output_attr, destination = destination_item
-                key_out_data = "{}.{}".format(node, output_attr)
-                cmds.connectAttr(key_out_data, destination, force=True)
-                print_result["destinations"].setdefault(key_out_data, []).append(destination)
-            except Exception as error:
-                record_error(error)
-
-        return node, print_result
-
-    def _validate_attr_connect_options(self, method_name, set_value_dict, cnt_source_list, cnt_destination_list):
-        """속성 설정 계획과 입출력 연결 계획의 컨테이너 자료형을 검사한다.
-
-        _create_node()에서 노드 생성 전에, _set_attr_connect_node()에서 속성 및
-        연결 처리 전에 사용한다. None은 해당 작업을 생략하겠다는 뜻이다.
-
-        Args:
-            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
-            set_value_dict (dict or None): 현재 노드의 속성별 값 설정 딕셔너리.
-            cnt_source_list (list or None): (외부 출력 플러그, 현재 노드 입력 속성) 목록.
-            cnt_destination_list (list or None): (현재 노드 출력 속성, 외부 입력 플러그) 목록.
-
-        Returns:
-            None: 설정 및 연결 계획의 자료형이 올바른 경우.
-
-        Raises:
-            TypeError: None이 아닌 입력이 지정된 자료형에 해당하지 않는 경우.
-
-        Example:
-            self._validate_attr_connect_options(
-                "build_plusMinusAverage_scale",
-                {"operation": {"value": 1}},
-                [("fkik_shoulder.scale", "input3D[0]")],
-                [("output3D", "detail_shoulder1.scale")]
-            )
-
-        개별 속성명, 설정값 및 연결 쌍의 내용은 실제 처리 메서드에서 검사한다.
-        """
-        validation_data = (
-            ("set_value_dict", set_value_dict, dict),
-            ("cnt_source_list", cnt_source_list, list),
-            ("cnt_destination_list", cnt_destination_list, list),
-        )
-        for arg_name, arg_value, arg_type in validation_data:
-            if arg_value is not None and not isinstance(arg_value, arg_type):
-                raise TypeError( u"> chainConnectManager.{} : {}는 {} 자료형이어야 합니다.".format(method_name, arg_name, arg_type.__name__) )
-
-
