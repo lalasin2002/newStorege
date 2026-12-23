@@ -6851,7 +6851,56 @@ class followManager():
 
 
 class chainConnectManager():
+    """서로 다른 체인의 소스 오브젝트와 최종 연결 대상을 매핑하고 연결한다.
+
+    FK/IK, Bend 등 조인트 개수가 서로 다른 리깅 체인의 결과를 하나의 Detail
+    대상에 전달하기 위한 연결 관리자이다. 사용자 정의 키를 통해 소스 체인을
+    구분하며, 각 대상에 필요한 소스만 등록할 수 있다. 현재 구현은 매핑 정보
+    표시와 Scale 변화량 합산 연결을 지원한다.
+
+    Example:
+        # 1. 연결 대상 등록
+        manager = chainConnectManager()
+        details = ["detail_shoulder1", "detail_shoulder2", "detail_wrist"]
+
+        for destination in details:
+            manager.define_part(destination)
+
+        # 2. 대상별 소스 매핑
+        manager.add_part_key(details[0], "fkik", "fkik_shoulder")
+        manager.add_part_key(details[0], "bend", "bend_shoulder1")
+        manager.add_part_key(details[1], "fkik", None)
+        manager.add_part_key(details[1], "bend", "bend_shoulder2")
+        manager.add_part_key(details[2], "fkik", "fkik_wrist")
+        manager.add_part_key(details[2], "bend", None)
+
+        # 3. 대상별 Scale 합산 노드 등록
+        for destination in details:
+            manager.define_multi_scale(destination, destination + "_scale_PMA")
+
+        # 4. 작업계획 출력 및 Scale 연결 생성
+        manager.check_plan()
+        manager.build_plusMinusAverage_scale()
+
+    예제의 소스와 대상 오브젝트는 씬에 미리 존재해야 한다. 체인 이름은
+    사용자가 자유롭게 지정하며 destination_object와 scale_node는 예약 키이다.
+    Scale 값은 기본값 1을 기준으로 변화량을 합산하므로 중립 Scale이 유지된다.
+    """
     def __init__(self):
+        """체인 간 연결 정보를 저장할 기본 작업계획을 초기화한다.
+
+        Attributes:
+            connect_plans (dict): 연결할 대상 오브젝트 이름을 키로 사용하는 작업계획.
+                각 값에는 대상 이름, Scale 노드 이름, 사용자 정의 소스 키가 들어간다.
+            section_part (dict): 새로운 연결 대상을 등록할 때 복사하는 기본 데이터.
+                destination_object와 scale_node는 내부에서 사용하는 예약 키이다.
+            same_key_sets (set): add_part_key()로 등록된 사용자 정의 소스 키의 집합.
+                Scale 빌드 시 각 대상에서 어떤 키의 값을 소스로 읽을지 결정한다.
+
+        Example:
+            manager = chainConnectManager()
+            print(manager.connect_plans)  # {}
+        """
         try:
             self.string_type = basestring
         except NameError:
@@ -6859,10 +6908,59 @@ class chainConnectManager():
 
         self.connect_plans = {}
         self.section_part ={
-            "destination_object" : None
+            "destination_object" : None,
+            "scale_node" : None,
+            "matrix_plan" : {
+                "multMatrix_node" : None,
+                "decomposeMatrix_node" : None,
+                "source_matrix_type" : None,
+                "source_keys" : None,  #12.23 검증 후 수정
+                "extra_matrix" : [],
+                "translate" : False,
+                "rotate" : False,
+                "scale" : False,
+
+            }
         }
+        self.matrix_types = (
+            "matrix",
+            "inverseMatrix",
+            "parentInverseMatrix",
+            "parentMatrix",
+            "worldInverseMatrix",
+            "worldMatrix"
+            )
+        self.same_key_sets = set()
+        self.source_key_order = []  #12.23 검증 후 수정
 
     def define_part(self ,destination_object):
+        """소스 체인들의 결과를 전달받을 오브젝트를 연결 대상으로 등록한다.
+
+        destination_object를 connect_plans의 키로 사용하고 section_part를
+        깊은 복사하여 대상별 독립적인 작업계획을 생성한다. 동일한 대상을
+        다시 등록하면 기존 계획을 유지한다.
+
+        Args:
+            destination_object (str): 씬에 존재하는 최종 연결 대상 오브젝트 이름.
+                이름이 중복되는 DAG 노드는 전체 경로 사용을 권장한다.
+
+        Returns:
+            None: 결과는 connect_plans에 저장된다.
+
+        Raises:
+            ValueError: 대상 이름이 None 또는 문자열이 아니거나 씬에 존재하지 않는 경우.
+
+        Example:
+            manager.define_part("detail_shoulder1")
+
+            # connect_plans["detail_shoulder1"]
+            # {
+            #     "destination_object": "detail_shoulder1",
+            #     "scale_node": None
+            # }
+
+        이후 add_part_key()로 소스 체인의 이름과 대응 오브젝트를 등록한다.
+        """
         method_name = "define_part"
 
         self._check_item(
@@ -6884,6 +6982,39 @@ class chainConnectManager():
         self.connect_plans.update({destination_object :data })
 
     def add_part_key(self , destination_object , key_name , value_name = None):
+        """등록된 연결 대상에 사용자 정의 소스 키와 대응 오브젝트를 지정한다.
+
+        fkik, bend, twist 등 원하는 이름을 key_name으로 사용할 수 있다.
+        키를 미리 클래스 내부에 정의할 필요가 없다. 값은 씬의 소스 오브젝트
+        이름 또는 None으로 저장한다. None은 해당 위치에 소스가 없다는 의미다.
+        같은 대상에 같은 키를 다시 등록하면 그 키의 값만 갱신된다.
+        사용한 키 이름은 same_key_sets에도 추가된다.
+
+        Args:
+            destination_object (str): define_part()으로 등록한 연결 대상.
+            key_name (str): 연결 소스의 역할을 나타내는 사용자 정의 이름.
+                비어 있거나 기본 키(destination_object, scale_node)와 같을 수 없다.
+            value_name (str or None): 대응되는 실제 Maya 소스 오브젝트 이름.
+                None이면 해당 소스를 사용하지 않는다. 기본값은 None.
+
+        Returns:
+            None: connect_plans[destination_object]에 키와 값을 기록한다.
+
+        Raises:
+            ValueError: 대상이 등록되지 않았거나 키 이름이 유효하지 않은 경우,
+                또는 None이 아닌 소스 이름이 문자열이 아니거나 씬에 존재하지 않는 경우.
+
+        Examples:
+            manager.add_part_key("detail_shoulder1", "fkik", "fkik_shoulder")
+            manager.add_part_key("detail_shoulder1", "bend", "bend_shoulder1")
+
+            # 중간 Detail 조인트는 Bend 소스만 사용할 수 있다.
+            manager.add_part_key("detail_shoulder2", "fkik", None)
+            manager.add_part_key("detail_shoulder2", "bend", "bend_shoulder2")
+
+            # 이전에 등록한 소스의 값을 None으로 바꿀 수도 있다.
+            manager.add_part_key("detail_shoulder1", "bend", None)
+        """
         method_name = "add_part_key"
         self._check_key_dict(destination_object , self.connect_plans ,  method_name , True)
         self._check_item(
@@ -6897,11 +7028,17 @@ class chainConnectManager():
             run_raise= True
         )
 
+        #12.23 검증 후 수정
+        if not key_name.strip():
+            raise ValueError(u"> chainConnectManager.{} : key_name이 비어 있습니다.".format(method_name))
+        if key_name in self.section_part:
+            raise ValueError(u"> chainConnectManager.{} : {}는 기본 키이므로 변경할 수 없습니다.".format(method_name, key_name))
+
         if value_name is not None:
             self._check_item(
                 item= value_name,
                 method_name=  method_name,
-                var_string= "key_name",
+                var_string= "value_name",  #12.23 검증 후 수정
                 check_exist=True,
                 check_str= True,
                 check_None= True,
@@ -6912,18 +7049,294 @@ class chainConnectManager():
         self.connect_plans[destination_object].update(
             {key_name : value_name}
         )
+        self.same_key_sets.add(key_name)
+        #12.23 검증 후 수정
+        if key_name not in self.source_key_order:
+            self.source_key_order.append(key_name)
+
+    def define_multi_scale(self ,destination_object , node_name ):
+        """연결 대상의 Scale 변화량을 합산할 plusMinusAverage 노드 이름을 등록한다.
+
+        실제 노드 생성 및 입력 연결은 build_plusMinusAverage_scale()에서 수행한다.
+        대상별로 별도의 Scale 노드 이름을 사용한다. 동일한 대상에 다시 호출하면
+        노드 이름 설정을 갱신한다.
+        해당 대상의 Matrix Scale 연결이 활성화되어 있으면 등록할 수 없다.
+
+        Args:
+            destination_object (str): define_part()으로 등록한 연결 대상.
+            node_name (str): 생성하거나 재사용할 plusMinusAverage 노드 이름.
+                아직 Maya 씬에 존재하지 않는 이름도 지정할 수 있다.
+
+        Returns:
+            None: 해당 대상의 scale_node 값을 저장한다.
+
+        Raises:
+            ValueError: 대상이 등록되지 않았거나 노드명이 문자열이 아니거나 비어 있는 경우,
+                다른 작업계획과 노드명이 중복되거나 Matrix Scale 연결이 활성화된 경우.
+
+        Example:
+            manager.define_multi_scale("detail_shoulder1", "detail_shoulder1_scale_PMA")
+            manager.build_plusMinusAverage_scale()
+        """
+        method_name = "define_multi_scale"  #12.23 검증 후 수정
+        self._check_key_dict(destination_object , self.connect_plans ,  method_name , True)
+        self._check_item(
+            item= node_name,
+            method_name=  method_name,
+            var_string= "node_name",  #12.23 검증 후 수정
+            check_exist=False,
+            check_str= True,
+            check_None= True,
+            run_print= True,
+            run_raise= True
+        )
+        #12.23 검증 후 수정
+        if not node_name.strip():
+            raise ValueError(u"> chainConnectManager.{} : node_name이 비어 있습니다.".format(method_name))
+        #12.23 검증 후 수정
+        if self.connect_plans[destination_object]["matrix_plan"].get("scale"):
+            raise ValueError(u"> chainConnectManager.{} : {}의 Matrix Scale 연결과 충돌합니다.".format(method_name, destination_object))
+        for target, data in self.connect_plans.items():
+            if target != destination_object and data.get("scale_node") == node_name:
+                raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Scale 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+            if node_name in (data["matrix_plan"].get("multMatrix_node"), data["matrix_plan"].get("decomposeMatrix_node")):  #12.23 검증 후 수정
+                raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Matrix 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+
+        self.connect_plans[destination_object].update(
+                {"scale_node" : node_name}
+                )
+
+    def define_matrix_node_plan(self, destination_object , multMatrix_name , decomposeMatrix_node ):
+        """대상 오브젝트의 Matrix 계산에 사용할 두 노드의 이름을 등록한다.
+
+        Args:
+            destination_object (str): define_part()으로 등록한 연결 대상.
+            multMatrix_name (str): 소스 행렬을 곱할 multMatrix 노드 이름.
+            decomposeMatrix_node (str): 곱한 행렬을 TRS로 분해할 노드 이름.
+
+        Returns:
+            None: 두 노드 이름을 대상의 matrix_plan에 저장한다.
+
+        Raises:
+            ValueError: 대상이 등록되지 않았거나 노드 이름이 유효하지 않은 경우,
+                두 노드의 이름이 같거나 다른 연결 계획과 노드명이 중복되는 경우.
+
+        Example:
+            manager.define_matrix_node_plan("detail_CTRL", "detail_MM", "detail_DM")
+
+        노드는 build_multMatrix()에서 생성하거나 재사용한다.
+        """
+        method_name = "define_matrix_node_plan"  #12.23 검증 후 수정
+        self._check_key_dict(destination_object , self.connect_plans ,  method_name , True)
+        self._check_item(
+            item=  multMatrix_name,
+            method_name=  method_name,
+            var_string= "multMatrix_name", 
+            check_exist=False,
+            check_str= True,
+            check_None= True,
+            run_print= True,
+            run_raise= True
+        )
+        self._check_item(
+            item=  decomposeMatrix_node,
+            method_name=  method_name,
+            var_string= "decomposeMatrix_node", 
+            check_exist=False,
+            check_str= True,
+            check_None= True,
+            run_print= True,
+            run_raise= True
+        )
+        #12.23 검증 후 수정
+        if not multMatrix_name.strip() or not decomposeMatrix_node.strip():
+            raise ValueError(u"> chainConnectManager.{} : Matrix 노드 이름이 비어 있습니다.".format(method_name))
+        #12.23 검증 후 수정
+        if multMatrix_name == decomposeMatrix_node:
+            raise ValueError(u"> chainConnectManager.{} : multMatrix와 decomposeMatrix의 이름은 서로 달라야 합니다.".format(method_name))
+        for target, data in self.connect_plans.items():
+            for node_name in (multMatrix_name, decomposeMatrix_node):
+                if data.get("scale_node") == node_name:
+                    raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Scale 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+                if target != destination_object and node_name in (data["matrix_plan"].get("multMatrix_node"), data["matrix_plan"].get("decomposeMatrix_node")):
+                    raise ValueError(u"> chainConnectManager.{} : {}는 {}의 Matrix 노드로 이미 사용 중입니다.".format(method_name, node_name, target))
+        self.connect_plans[destination_object]["matrix_plan"]["multMatrix_node"] = multMatrix_name
+        self.connect_plans[destination_object]["matrix_plan"]["decomposeMatrix_node"] = decomposeMatrix_node
+
+    def define_matrix_setting(self ,destination_object , matrix_type , set_translate = True , set_rotate = True , set_scale = True , source_keys = None ):  #12.23 검증 후 수정
+        """행렬 계산에 사용할 소스 속성과 연결할 TRS 채널을 등록한다.
+
+        모든 소스에 동일한 matrix_type을 사용한다. source_keys의 순서대로
+        소스 행렬을 곱하며, None이면 add_part_key()에서 키를 최초 등록한
+        순서를 사용한다. 설정은 대상의 matrix_plan에 저장된다.
+
+        Args:
+            destination_object (str): define_part()으로 등록한 대상.
+            matrix_type (str): matrix, inverseMatrix, parentMatrix,
+                parentInverseMatrix, worldMatrix, worldInverseMatrix 중 하나.
+            set_translate (bool): decomposeMatrix.outputTranslate 연결 여부.
+            set_rotate (bool): decomposeMatrix.outputRotate 연결 여부.
+            set_scale (bool): decomposeMatrix.outputScale 연결 여부.
+                plusMinusAverage Scale을 등록한 대상은 False로 설정해야 한다.
+            source_keys (list or tuple or None): 곱셈에 사용할 등록된 소스 키의
+                순서 있는 목록. 기본값 None이면 키 최초 등록 순서를 사용한다.
+
+        Returns:
+            None: Matrix 설정을 작업계획에 저장한다.
+
+        Raises:
+            ValueError: 대상이 미등록 상태이거나 Matrix 종류, bool 설정 또는
+                source_keys가 유효하지 않은 경우, Scale 연결 계획이 충돌하는 경우.
+
+        Example:
+            manager.define_matrix_setting(
+                "detail_CTRL", "matrix",
+                set_translate=True, set_rotate=True, set_scale=False,
+                source_keys=["fkik", "bend"]
+            )
+
+            # matrixIn[0]에는 fkik, matrixIn[1]에는 bend의 행렬을 연결한다.
+        """
+        method_name = "define_matrix_setting"
+        self._check_key_dict(destination_object , self.connect_plans ,  method_name , True)
+        for task_name, task in [("set_translate",set_translate) , ("set_rotate",set_rotate) , ("set_scale",set_scale)]: 
+            self._bool_raise(
+                task , method_name
+            )
+        if not isinstance(matrix_type , self.string_type):
+            raise ValueError(u">  chainConnectManager.{} : matrix_type 는 문자열만 입력 가능합니다.".format(method_name))
+        if not matrix_type in self.matrix_types :
+            raise ValueError(u"> chainConnectManager.{} : matrix_type 는 {} 중 하나이어야합니다." .format(method_name , self.matrix_types))
+        #12.23 검증 후 수정
+        if set_scale and self.connect_plans[destination_object].get("scale_node"):
+            raise ValueError(u"> chainConnectManager.{} : {}의 plusMinusAverage Scale 연결과 충돌합니다.".format(method_name, destination_object))
+        
+        '''
+        self.connect_plans[destination_object]["translate"] = set_translate 
+        self.connect_plans[destination_object]["rotate"] = set_rotate 
+        self.connect_plans[destination_object]["scale"] = set_scale
+        self.connect_plans[destination_object]["source_matrix_type"] = matrix_type
+        '''
+        #12.23 검증 후 수정
+        if source_keys is not None:
+            if not isinstance(source_keys, (list, tuple)):
+                raise ValueError(u"> chainConnectManager.{} : source_keys는 list 또는 tuple이어야 합니다.".format(method_name))
+            for source_key in source_keys:
+                if not isinstance(source_key, self.string_type) or source_key not in self.same_key_sets:
+                    raise ValueError(u"> chainConnectManager.{} : {!r}는 등록된 소스 키가 아닙니다.".format(method_name, source_key))
+            source_keys = list(source_keys)
+
+        self.connect_plans[destination_object]["matrix_plan"].update({
+            "translate": set_translate,
+            "rotate": set_rotate,
+            "scale": set_scale,
+            "source_matrix_type": matrix_type,
+            "source_keys": source_keys
+        })
+
+    def define_extra_matrix(self, destination_object, index, value=None, source=None):
+        """Matrix 곱셈 순서에 삽입할 고정 행렬 또는 소스 플러그를 등록한다.
+
+        Args:
+            destination_object (str): define_part()으로 등록한 연결 대상.
+            index (int): 최종 matrixIn 배열에서 추가 행렬이 들어갈 위치.
+                0부터 시작하며 음수는 허용하지 않는다.
+            value (list or tuple or om.MMatrix or None): 고정된 4x4 행렬.
+                16개의 숫자로 구성된 값이나 MMatrix를 전달한다.
+                초기 역행렬처럼 등록 시점의 행렬을 상수로 저장할 때 사용한다.
+            source (str or None): 실시간 행렬을 공급할 Maya 플러그.
+                예를 들어 "subs2.inverseMatrix" 또는 "offset.worldMatrix[0]".
+
+        Returns:
+            None: 대상의 matrix_plan["extra_matrix"]에 계획을 저장한다.
+
+        Raises:
+            ValueError: 대상이 등록되지 않았거나 index가 유효하지 않은 경우,
+                value와 source를 동시에 지정하거나 모두 생략한 경우,
+                행렬값 또는 Matrix 플러그가 유효하지 않은 경우.
+
+        Examples:
+            initial_inverse = om.MMatrix(cmds.getAttr("subs2.matrix")).inverse()
+            manager.define_extra_matrix("detail2", 1, value=initial_inverse)
+            manager.define_extra_matrix(
+                "detail2", 3, source="offset.parentInverseMatrix[0]"
+            )
+
+        같은 index를 다시 등록하면 기존 항목을 교체한다. 등록 단계에서는
+        씬을 변경하지 않는다. 최종 입력 개수와 인덱스의 관계는 빌드 단계에서
+        확인해야 한다.
+        """
+        method_name = "define_extra_matrix"
+        self._check_key_dict(destination_object, self.connect_plans, method_name, True)
+
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise ValueError(u"> chainConnectManager.{} : index는 0 이상의 정수여야 합니다.".format(method_name))
+
+        if (value is None) == (source is None):
+            raise ValueError(u"> chainConnectManager.{} : value 또는 source 중 하나만 입력해야 합니다.".format(method_name))
+
+        data = {"index": index}
+
+        if value is not None:
+            if isinstance(value, om.MMatrix):
+                value = list(value)
+            if not isinstance(value, (list, tuple)) or len(value) != 16:
+                raise ValueError(u"> chainConnectManager.{} : value는 16개의 숫자로 구성된 Matrix여야 합니다.".format(method_name))
+            for element in value:
+                self._float_raise(element, method_name)
+            data["value"] = list(value)
+
+        if source is not None:
+            self._check_item(
+                item=source,
+                method_name=method_name,
+                var_string="source",
+                check_exist=True,
+                check_str=True,
+                run_raise=True
+            )
+            if "." not in source or cmds.getAttr(source, type=True) not in ("matrix", "fltMatrix"):
+                raise ValueError(u"> chainConnectManager.{} : {}는 Matrix 플러그여야 합니다.".format(method_name, source))
+            data["source"] = source
+
+        extra_matrix = self.connect_plans[destination_object]["matrix_plan"]["extra_matrix"]
+        for i, matrix_data in enumerate(extra_matrix):
+            if matrix_data.get("index") == index:
+                extra_matrix[i] = data
+                return
+
+        extra_matrix.append(data)
+
+
 
 
     def check_plan(self , run_print = True):
-        '''
-        destination_object | fkik          | bend
-        -------------------+---------------+----------------
-        detail_shoulder1   | fkik_shoulder | bend_shoulder1
-        detail_shoulder2   | None          | bend_shoulder2
-        detail_elbow1      | fkik_elbow    | bend_elbow1
-        detail_wrist       | fkik_wrist    | None
-        
-        '''
+        """현재 등록된 연결 계획을 정렬된 문자열 표로 구성한다.
+
+        destination_object를 첫 번째 열로 사용한다. 각 대상의 딕셔너리에 있는
+        나머지 키를 자동으로 수집하므로 사용자가 추가한 체인 이름도 표에 나타난다.
+        없는 키 또는 None 값은 "None"으로 표시한다. 열별 최대 문자열 길이를
+        구하고 ljust()로 정렬한다.
+
+        Args:
+            run_print (bool): True이면 결과 표를 출력한다. 기본값은 True.
+                False이면 출력 없이 문자열만 반환한다.
+
+        Returns:
+            str: 제목, 구분선, 각 연결 대상의 데이터 행을 포함한 문자열.
+
+        Examples:
+            manager.check_plan()
+            table = manager.check_plan(run_print=False)
+
+            destination_object | scale_node          | fkik          | bend
+            -------------------+---------------------+---------------+---------------
+            detail_shoulder1   | shoulder1_scale_PMA | fkik_shoulder | bend_shoulder1
+            detail_shoulder2   | shoulder2_scale_PMA | None          | bend_shoulder2
+
+        이 메서드는 등록된 계획을 표시한다. 실제 Maya 연결의 유효성이나
+        충돌 여부를 검사하지는 않는다.
+        """
         method_name = "check_plan"
 
         
@@ -6945,22 +7358,432 @@ class chainConnectManager():
         
         for i, column in enumerate(columns):
             width = max([len(column)] + [len(row[i]) for row in rows])
-
+            widths.append(width)
+        #[("fkik", 8), ("bend", 9)]
         
+        lines = [
+                " | ".join(column.ljust(width) for column, width in zip(columns, widths)),
+                "-+-".join("-" * width for width in widths)
+            ]
+        
+        for row in rows:
+            lines.append(
+                " | ".join(value.ljust(width) for value, width in zip(row, widths))
+            )
+        result = "\n".join(lines)
+
+        if run_print:
+            print(result)
+
+        return result
+
+    def build_multMatrix(self):
+        """소스 행렬을 multMatrix로 곱하고 분해한 TRS를 대상에 연결한다.
+
+        define_matrix_node_plan()과 define_matrix_setting()에서 등록한
+        matrix_plan을 사용한다. 지정한 순서대로 소스의 matrix_type 속성을
+        matrixIn 배열에 연결하고 matrixSum을 decomposeMatrix에 전달한다.
+        translate, rotate, scale 중 True로 지정한 채널을 대상에 연결한다.
+
+        define_extra_matrix()로 등록한 추가 행렬은 index 순으로 정렬한 뒤
+        기본 소스 목록의 해당 위치에 삽입한다. source 항목은 실시간 연결로,
+        value 항목은 고정 행렬값으로 처리한다. 추가 행렬 뒤에 있는 소스는
+        뒤쪽 인덱스로 이동하며 최종 목록의 순서대로 matrixIn을 설정한다.
+
+        기존 노드는 재사용하며 이전 Matrix 입력 배열을 정리한다. Matrix
+        계획이 없는 대상과 None 소스는 건너뛴다. 등록된 소스가 씬에 없으면
+        오류를 발생시킨다. 대상의 rotateOrder를 inputRotateOrder에 연결한다.
+        Maya가 다른 이름으로 노드를 생성하면 실제 이름을 계획에 저장한다.
+
+        Returns:
+            None: Maya 씬 및 대상별 matrix_plan에 작업 결과를 반영한다.
+
+        Raises:
+            ValueError: Matrix 계획이 불완전하거나 등록된 소스 또는 플러그가 없을 때.
+                추가 행렬의 삽입 위치가 현재 입력 목록 범위를 벗어날 때.
+            RuntimeError: Maya 노드 생성, 연결 해제 또는 연결 작업에 실패할 때.
+
+        Example:
+            manager.define_part("detail_CTRL")
+            manager.add_part_key("detail_CTRL", "fkik", "fkik_JNT")
+            manager.add_part_key("detail_CTRL", "bend", "bend_JNT")
+            manager.define_matrix_node_plan("detail_CTRL", "detail_MM", "detail_DM")
+            manager.define_matrix_setting("detail_CTRL", "matrix", set_scale=False,
+                                          source_keys=["fkik", "bend"])
+            initial_inverse = om.MMatrix(cmds.getAttr("bend_JNT.matrix")).inverse()
+            manager.define_extra_matrix("detail_CTRL", 2, value=initial_inverse)
+            manager.build_multMatrix()
+
+            # matrixIn[0]: fkik_JNT.matrix
+            # matrixIn[1]: bend_JNT.matrix
+            # matrixIn[2]: bend_JNT의 등록 시점 역행렬(고정값)
+
+            # 실시간 Matrix 플러그도 추가할 수 있다.
+            manager.define_extra_matrix("detail_CTRL", 3, source="offset.matrix")
+            manager.build_multMatrix()
+
+        지정한 행렬을 그대로 사용한다. 좌표계에 필요한 보정 행렬 및
+        연결 순서는 사용자가 작업계획에서 결정한다.
+        """
+        method_name = "build_multMatrix" 
+
+        main_data = self.connect_plans
+        same_keys = self.source_key_order  #12.23 검증 후 수정
+        transform_attr_task = ("translate" , "rotate" , "scale")
+        cnt_destiontion_decompose_task = [
+            ("outputTranslate" , "translate" ),
+            ("outputRotate" , "rotate"),
+            ("outputScale" , "scale")
+        ]
+        for key , data in main_data.items():
+            destination = data.get("destination_object")  #12.23 검증 후 수정
+            exist_destination = cmds.objExists(destination)
+            exist_attr = exist_destination and all(cmds.attributeQuery(attr , node = destination , ex = True) for attr in transform_attr_task)
+            exist_multi_matrix = data["matrix_plan"].get("multMatrix_node" )
+            exist_decomposeMatrix = data["matrix_plan"].get("decomposeMatrix_node")
+
+
+            if not all((exist_destination , exist_attr)):
+                continue
+
+            matrix_type = data["matrix_plan"].get("source_matrix_type" )
+            #12.23 검증 후 수정
+            if not any((exist_multi_matrix, exist_decomposeMatrix, matrix_type)):
+                continue
+            if not all((exist_multi_matrix, exist_decomposeMatrix, matrix_type)):
+                raise ValueError(u"> chainConnectManager.{} : {}의 Matrix 작업계획이 완성되지 않았습니다.".format(method_name, key))
+
+            source_keys = data["matrix_plan"].get("source_keys")
+            if source_keys is None:
+                source_keys = same_keys
+            #12.23 검증 후 수정
+            get_values_items = [ data.get(key, None) for key in source_keys if data.get(key) is not None ]
+            for item in get_values_items:
+                if not cmds.objExists(item):
+                    raise ValueError(u"> chainConnectManager.{} : {}의 소스 {}가 씬에 존재하지 않습니다.".format(method_name, destination, item))
+        
+            
+            '''
+            cnt_source_mult_matrix = [ ("{}.{}" .format(item , matrix_type) ,"matrixIn[{}]".format(i) )  for  i , item in enumerate(get_values_items) if not item is None]
+            '''
+            #12.23 검증 후 수정
+            matrix_items = [{"source": "{}.{}".format(item, matrix_type)} for item in get_values_items]
+            extra_matrix = data["matrix_plan"].get("extra_matrix", [])
+
+            for matrix_data in sorted(extra_matrix, key=lambda x: x["index"]):
+                index = matrix_data["index"]
+                if index > len(matrix_items):
+                    raise ValueError(u"> chainConnectManager.{} : {}의 Matrix 추가 인덱스 {}가 범위를 벗어났습니다.".format(method_name, destination, index))
+                matrix_items.insert(index, matrix_data)
+
+            cnt_source_mult_matrix = []
+            set_value_data = {}
+            for i, matrix_data in enumerate(matrix_items):
+                attr = "matrixIn[{}]".format(i)
+                if "source" in matrix_data:
+                    cnt_source_mult_matrix.append((matrix_data["source"], attr))
+                elif "value" in matrix_data:
+                    set_value_data[attr] = {
+                        "value": matrix_data["value"],
+                        "type": "matrix"
+                    }
+            #12.23 검증 후 수정
+            for source_plug, input_attr in cnt_source_mult_matrix:
+                if not cmds.objExists(source_plug):
+                    raise ValueError(u"> chainConnectManager.{} : {}는 존재하지 않습니다.".format(method_name, source_plug))
+            cnt_destination_decompose_data = []
+            for  destination_attr , source_attr in cnt_destiontion_decompose_task:
+                if data["matrix_plan"].get(source_attr) == True:  #12.23 검증 후 수정
+                    cnt_destination_decompose_data.append(
+                        (destination_attr , "{}.{}".format(destination , source_attr) )  #12.23 검증 후 수정
+                    )
+            
+
+            
+            if cmds.objExists(exist_multi_matrix) and cmds.objectType(data["matrix_plan"].get("multMatrix_node" )) == "multMatrix":  #12.23 검증 후 수정
+                indices = cmds.getAttr(exist_multi_matrix + ".matrixIn", multiIndices=True) or []
+                old_source_attr = [(None , "matrixIn[{}]" .format(num)) for num in indices ] if indices else []
+
+                break_result = self._break_connect_node(  #12.23 검증 후 수정
+                    node = exist_multi_matrix,
+                    method_name=method_name,
+                    brk_sources_list= old_source_attr
+                )
+                if break_result["error"]:
+                    raise RuntimeError(u"\n".join(break_result["error"]))
+                #12.23 검증 후 수정: 연결 해제 후 남은 배열 요소도 제거한다.
+                indices = cmds.getAttr(exist_multi_matrix + ".matrixIn", multiIndices=True) or []
+                for num in indices:
+                    cmds.removeMultiInstance("{}.matrixIn[{}]".format(exist_multi_matrix, num), b=True)
+
+                exist_multi_matrix, result = self._set_attr_connect_node(  #12.23 검증 후 수정
+                    node = exist_multi_matrix,
+                    method_name= method_name,
+                    set_value_dict= set_value_data,  #12.23 검증 후 수정
+                    cnt_source_list= cnt_source_mult_matrix
+                )
+
+            else:
+                exist_multi_matrix , result = self._create_node(  #12.23 검증 후 수정
+                    names = exist_multi_matrix,
+                    node_type="multMatrix",
+                    set_value_dict= set_value_data,  #12.23 검증 후 수정
+                    cnt_source_list= cnt_source_mult_matrix,
+                    method_name= method_name
+                )
+
+            #12.23 검증 후 수정
+            data["matrix_plan"]["multMatrix_node"] = exist_multi_matrix
+            if result["error"]:
+                raise RuntimeError(u"\n".join(result["error"]))
+            cnt_source_decompose_matrix= [
+                (exist_multi_matrix + ".matrixSum" ,"inputMatrix" ),
+                (destination + ".rotateOrder", "inputRotateOrder")  #12.23 검증 후 수정
+            ]
+
+            if cmds.objExists(exist_decomposeMatrix) and cmds.objectType(data["matrix_plan"].get("decomposeMatrix_node")) == "decomposeMatrix":  #12.23 검증 후 수정
+                break_result = self._break_connect_node(  #12.23 검증 후 수정
+                    node =  exist_decomposeMatrix,
+                    method_name= method_name,
+                    brk_sources_list= [
+                        (None , "inputMatrix")
+                    ]
+                )
+                if break_result["error"]:
+                    raise RuntimeError(u"\n".join(break_result["error"]))
+
+                #12.23 검증 후 수정: 비활성화한 채널의 기존 연결을 해제한다.
+                for destination_attr, source_attr in cnt_destiontion_decompose_task:
+                    if not data["matrix_plan"].get(source_attr):
+                        source_plug = "{}.{}".format(exist_decomposeMatrix, destination_attr)
+                        destination_plug = "{}.{}".format(destination, source_attr)
+                        if cmds.isConnected(source_plug, destination_plug):
+                            cmds.disconnectAttr(source_plug, destination_plug)
+
+                exist_decomposeMatrix, result = self._set_attr_connect_node(  #12.23 검증 후 수정
+                    node =exist_decomposeMatrix,
+                    method_name= method_name,
+                    set_value_dict= None,
+                    cnt_source_list= cnt_source_decompose_matrix,
+                    cnt_destination_list= cnt_destination_decompose_data
+                )
+            else:
+                exist_decomposeMatrix , result = self._create_node(  #12.23 검증 후 수정
+                    names= exist_decomposeMatrix,
+                    node_type="decomposeMatrix",
+                    method_name= method_name,
+                    set_value_dict= None,
+                    cnt_source_list=cnt_source_decompose_matrix,
+                    cnt_destination_list= cnt_destination_decompose_data
+                )
+            #12.23 검증 후 수정
+            data["matrix_plan"]["decomposeMatrix_node"] = exist_decomposeMatrix
+            if result["error"]:
+                raise RuntimeError(u"\n".join(result["error"]))
+
+
+
+
+
+
+
+
+
+
+
+    
+
+    def build_plusMinusAverage_scale(self):
+        """등록된 여러 소스의 Scale 변화량을 합산하여 대상의 Scale을 구동한다.
+
+        scale_node가 지정된 대상마다 same_key_sets에 해당하는 소스 값을 수집한다.
+        None과 scale 속성이 없는 소스는 제외한다. 등록된 소스가 씬에 없으면
+        오류를 발생시킨다.
+        대상에 scale 속성이 있을 때 다음 작업을 수행한다.
+
+            1. 소스의 scale을 plusMinusAverage.input3D 배열에 연결한다.
+            2. 소스 개수를 N이라고 할 때 보정값 1 - N을 각 축에 추가한다.
+            3. operation을 1(Sum)로 설정하고 output3D를 대상의 scale에 연결한다.
+            4. 같은 이름의 plusMinusAverage가 있으면 input3D의 기존 배열 요소를
+               연결과 함께 제거하고 현재 작업계획대로 다시 구성한다.
+            5. 실제 생성 또는 재사용한 노드 이름을 scale_node에 저장한다.
+
+        계산식:
+            result_scale = 1 + sum(source_scale - 1)
+
+            소스 없음          -> 1
+            입력 Scale 1, 1    -> 1
+            입력 Scale 2, 3    -> 4
+            입력 Scale 0.5, 1  -> 0.5
+
+        위 수식은 X, Y, Z 각 축에 독립적으로 적용된다. Scale 곱셈과는 다른
+        변화량 합산 방식이다.
+
+        Returns:
+            None: Maya 씬에 노드와 연결을 구성하고 작업계획을 갱신한다.
+
+        Raises:
+            ValueError: 노드 이름이나 연결 설정 등 helper 입력 검증에 실패하는 경우.
+            RuntimeError: 노드 생성, 기존 배열 요소 제거, 속성 설정 또는 연결 오류가 발생하는 경우.
+
+        Example:
+            manager.define_part("detail_shoulder1")
+            manager.add_part_key("detail_shoulder1", "fkik", "fkik_shoulder")
+            manager.add_part_key("detail_shoulder1", "bend", "bend_shoulder1")
+            manager.define_multi_scale("detail_shoulder1", "shoulder1_scale_PMA")
+            manager.build_plusMinusAverage_scale()
+
+            # fkik_shoulder.scale -> shoulder1_scale_PMA.input3D[...]
+            # bend_shoulder1.scale -> shoulder1_scale_PMA.input3D[...]
+            # shoulder1_scale_PMA.output3D -> detail_shoulder1.scale
+
+        주의:
+            재사용할 노드의 모든 input3D 요소가 현재 계획으로 교체되며, 대상의
+            기존 Scale 입력도 교체될 수 있다. 동일한 Maya 소스를 여러 키에 넣으면
+            각각의 입력으로 합산된다. 대상의 Scale과 소스 Scale 사이에 순환
+            연결이 생기지 않도록 계획을 구성해야 한다.
+        """
+        method_name = "build_plusMinusAverage_scale"  #12.23 검증 후 수정
+
+        main_data = self.connect_plans
+        same_keys = list(self.same_key_sets)
+
+        for main_key , data in main_data.items():
+            scale_node = data.get("scale_node")
+            if scale_node is None:
+                continue
+
+            destination = data.get("destination_object")
+            #12.23 검증 후 수정
+            get_values_items = [ data.get(key, None) for key in same_keys if data.get(key) is not None ]
+            for item in get_values_items:
+                if not cmds.objExists(item):
+                    raise ValueError(u"> chainConnectManager.{} : {}의 소스 {}가 씬에 존재하지 않습니다.".format(method_name, destination, item))
+            exist_destination = cmds.attributeQuery("scale" ,node = destination , ex =1)
+            
+
+            if exist_destination:
+                
+                pre_cnt_data = [item + ".scale" for item in get_values_items if cmds.attributeQuery("scale" , node = item , ex =1) and not item is None]
+                scaleLength = len(pre_cnt_data)
+
+                cnt_source_data = []
+                for  i , item in enumerate(pre_cnt_data):
+                    tuple_data = (item  , "input3D[{}]" .format(i))
+                    cnt_source_data.append(tuple_data)
+
+                set_value_data = {
+                    "input3D[{}].input3Dx" .format(scaleLength) : {"value" : 1 - scaleLength},  #12.23 검증 후 수정
+                    "input3D[{}].input3Dy" .format(scaleLength) : {"value" : 1 - scaleLength},  #12.23 검증 후 수정
+                    "input3D[{}].input3Dz" .format(scaleLength) : {"value" : 1 - scaleLength},  #12.23 검증 후 수정
+                    "operation" : {"value" : 1}
+                }
+                cnt_destination_data = [
+                    ("output3D" , "{}.scale" .format(destination))  #12.23 검증 후 수정
+                ]
+
+                if cmds.objExists(scale_node) and cmds.objectType(scale_node) == "plusMinusAverage" :
+                    '''
+                    indices = cmds.getAttr(scale_node + ".input3D", multiIndices=True) or []
+                    count = len(indices)
+                    plusMinusAverage_indexs = [(None , "input3D[{}]" .format(i)) for i in range(count)]
+
+                    self._break_connect_node(
+                        node = scale_node,
+                        method_name=method_name,
+                        brk_sources_list=plusMinusAverage_indexs
+                    )
+                    '''
+                    #12.23 검증 후 수정
+                    indices = cmds.getAttr(scale_node + ".input3D", multiIndices=True) or []
+                    for i in indices:
+                        cmds.removeMultiInstance(
+                            "{}.input3D[{}]".format(scale_node, i),
+                            b=True
+                        )
+
+                    scale_node, result = self._set_attr_connect_node(  #12.23 검증 후 수정
+                        node = scale_node,
+                        method_name= method_name,
+                        set_value_dict= set_value_data,
+                        cnt_source_list= cnt_source_data,
+                        cnt_destination_list= cnt_destination_data
+                    )
+
+                else:
+                    scale_node , result = self._create_node(  #12.23 검증 후 수정
+                        names = scale_node,
+                        method_name= method_name,
+                        node_type=  "plusMinusAverage",
+                        set_value_dict= set_value_data,
+                        cnt_source_list= cnt_source_data,
+                        cnt_destination_list= cnt_destination_data
+
+                    )
+                #12.23 검증 후 수정
+                data["scale_node"] = scale_node
+                if result["error"]:
+                    raise RuntimeError(u"\n".join(result["error"]))
+
+                    
+
+
+
+                
+
+                
+
+
+
+
+
+
 
 
 
 
 
     def _check_key_dict(self , key_name , dict_data ,method_name = None  , run_raise = False):
+        """딕셔너리 자료형과 지정한 키의 존재 여부를 검사한다.
+
+        Args:
+            key_name (object): 확인할 딕셔너리 키. 해시 가능한 값이어야 한다.
+            dict_data (dict): 키를 검색할 딕셔너리.
+            method_name (str or None): 오류 메시지에 표시할 호출 메서드 이름.
+                None 또는 빈 값이면 "_check_key_dict"를 사용한다.
+            run_raise (bool): True이면 검증 실패 시 예외를 발생시킨다.
+
+        Returns:
+            bool: dict_data가 dict이고 key_name이 존재하면 True.
+                검증 실패 시 run_raise가 False이면 False.
+
+        Raises:
+            ValueError: run_raise=True이고 자료형, 키 또는 존재 여부 검증에 실패한 경우.
+
+        Examples:
+            self._check_key_dict("fkik", {"fkik": None})  # True
+            self._check_key_dict("bend", {"fkik": None})  # False
+            self._check_key_dict([], {"fkik": None})      # False
+
+            self._check_key_dict(
+                "detail_shoulder1", self.connect_plans, "add_part_key", True
+            )
+
+        값이 None인 키도 존재하는 키로 판단한다.
+        """
         method_name = method_name or "_check_key_dict"
         error = ""
 
         if not isinstance(dict_data, dict):
             error = u"> chainConnectManager.{} : dict_data는 dict 자료형이어야 합니다.".format(method_name)
 
-        elif key_name not in dict_data:
-            error = u"> chainConnectManager.{} : {} 키가 존재하지 않습니다.".format(method_name, key_name)
+        #12.23 검증 후 수정
+        else:
+            try:
+                if key_name not in dict_data:
+                    error = u"> chainConnectManager.{} : {} 키가 존재하지 않습니다.".format(method_name, key_name)
+            except TypeError:
+                error = u"> chainConnectManager.{} : {!r}는 딕셔너리 키로 사용할 수 없습니다.".format(method_name, key_name)
 
         if error:
             if run_raise:
@@ -7138,4 +7961,415 @@ class chainConnectManager():
         if check_exist:
             if not cmds.objExists(item ):
                 raise ValueError(u"> chainConnectManager.{} : {!r} 오브젝트 또는 플러그가 존재하지 않습니다.".format(method_name, item))
+
+    
+
+    def _create_node(self, names, node_type, method_name, set_value_dict=None,
+                     cnt_source_list=None, cnt_destination_list=None):
+        """Maya 노드를 만들고 속성값과 입출력 연결을 설정한다.
+
+        Maya가 반환하는 실제 이름으로 속성과 연결을 설정한다. 요청한 이름이
+        이미 있으면 Maya가 새로 붙인 이름이 반환된다.
+
+        Args:
+            names (str): Maya에 요청할 노드 이름.
+            node_type (str): Maya 노드 타입. 예를 들어 "multiplyDivide" 또는 "setRange".
+            method_name (str): 오류 메시지에 표시할 호출자 이름.
+            set_value_dict (dict, optional): 속성 이름과 초기값 계획.
+                예를 들어 {"input1X": {"value": 5}}.
+            cnt_source_list (list, optional): (외부 출력 플러그, 새 노드의 입력 속성) 목록.
+            cnt_destination_list (list, optional): (새 노드의 출력 속성, 외부 입력 플러그) 목록.
+
+        Returns:
+            tuple: 실제 노드 이름과 작업 결과. 결과 형식은
+                self._set_attr_connect_node()와 같다. 개별 설정이나 연결
+                오류는 결과의 "error"에 기록된다.
+
+        Raises:
+            ValueError: 요청한 이름이나 타입이 비었거나 Maya가 타입을 인식하지 못할 때.
+            TypeError: 속성 설정 계획 또는 연결 계획의 자료형이 잘못됐을 때.
+            RuntimeError: Maya에서 노드를 생성할 수 없을 때.
+
+        Example:
+            node, result = self._create_node(
+                names="shoulder1_scale_PMA",
+                node_type="plusMinusAverage",
+                method_name="build_plusMinusAverage_scale",
+                set_value_dict={
+                    "operation": {"value": 1},
+                    "input3D[2].input3Dx": {"value": -1},
+                    "input3D[2].input3Dy": {"value": -1},
+                    "input3D[2].input3Dz": {"value": -1}
+                },
+                cnt_source_list=[("fkik_shoulder.scale", "input3D[0]"),
+                                 ("bend_shoulder1.scale", "input3D[1]")],
+                cnt_destination_list=[("output3D", "detail_shoulder1.scale")]
+            )
+            if result["error"]:
+                raise RuntimeError(u"\\n".join(result["error"]))
+
+        노드 생성만 필요하면 세 선택 인자를 생략하거나 None으로 전달한다.
+        이름이 이미 존재하더라도 새 노드를 생성하는 명령이므로 기존 노드를
+        재사용하려면 _set_attr_connect_node()를 사용한다.
+        """
+        for arg_name, arg_value in (("names", names), ("node_type", node_type)):
+            if not isinstance(arg_value, self.string_type) or not arg_value.strip():
+                raise ValueError( u"> chainConnectManager.{} : {}는 비어 있지 않은 문자열이어야 합니다.".format(method_name, arg_name) )  #12.23 검증 후 수정
+
+        # 계획 자료형이 잘못되면 씬에 노드를 추가하기 전에 중단한다.
+        self._validate_attr_connect_options(
+            method_name, set_value_dict, cnt_source_list, cnt_destination_list
+        )
+        node = cmds.createNode(node_type, name=names)
+        actual_type = cmds.nodeType(node)
+        # Maya가 등록되지 않은 타입 대신 만든 임시 노드를 지운다.
+        if actual_type in ("unknown", "unknownDag", "unknownTransform") and not actual_type == node_type:
+            cmds.delete(node)
+            raise ValueError(u"> chainConnectManager.{} : {}는 등록된 Maya 노드 타입이 아닙니다.".format(method_name, node_type))
+
+        return self._set_attr_connect_node(
+            node,
+            method_name,
+            set_value_dict=set_value_dict,
+            cnt_source_list=cnt_source_list,
+            cnt_destination_list=cnt_destination_list,
+        )
+
+
+    def _break_connect_node(self, node, method_name, brk_sources_list=None,
+                            brk_destionation_list=None):
+        """지정한 Maya 노드의 입력 및 출력 연결을 해제한다.
+
+        지정한 노드의 속성을 기준으로 들어오는 연결과 나가는 연결을 각각
+        해제할 수 있다. 속성 이름 앞에는 node가 자동으로 붙으며, 외부
+        플러그는 "노드이름.속성" 형식으로 전달한다.
+
+        Args:
+            node (str): 연결을 해제할 기준 노드. 이름이 중복되면 전체 경로로 지정한다.
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            brk_sources_list (list, optional): (외부 출력 플러그, 기준 노드의 입력 속성)
+                쌍의 목록. 외부 출력 플러그를 None으로 지정하면 해당 입력 속성에
+                연결된 소스를 찾아 해제한다.
+            brk_destionation_list (list, optional): (기준 노드의 출력 속성, 외부 입력 플러그)
+                쌍의 목록. 외부 입력 플러그를 None으로 지정하면 해당 출력 속성에
+                연결된 모든 대상을 찾아 해제한다.
+
+        Returns:
+            dict: 노드 이름(name), 노드 타입(node_type), 해제에 성공한 외부
+                출력 플러그 목록(break_sources), 외부 입력 플러그 목록
+                (braek_destinations), 오류 메시지 목록(error).
+
+        Raises:
+            ValueError: 노드 이름이 유효하지 않거나 노드를 하나로 찾을 수 없을 때,
+                또는 연결 목록이 list 자료형이 아닐 때.
+
+        Examples:
+            1. 특정 입력 및 출력 연결만 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[("rig_CTRL.scaleX", "input2X")],
+                    brk_destionation_list=[("outputX", "arm_JNT.translateX")]
+                )
+
+            위 연결들이 존재하여 정상적으로 해제되면 반환값은 다음과 같다.
+
+                {
+                    "name": "arm_length_md",
+                    "node_type": "multiplyDivide",
+                    "break_sources": ["rig_CTRL.scaleX"],
+                    "braek_destinations": ["arm_JNT.translateX"],
+                    "error": []
+                }
+
+            2. 외부 플러그 이름을 모를 때 해당 속성의 연결을 자동으로 찾아 해제한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input1X"), (None, "input2X")],
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            input1X, input2X의 입력 연결과 outputX의 모든 출력 연결을 해제한다.
+            지정하지 않은 속성의 연결은 유지한다.
+
+            3. 입력 연결만 해제하고 출력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=[(None, "input2X")],
+                    brk_destionation_list=None
+                )
+
+            arm_length_md.input2X에 들어오는 연결을 찾아 해제한다.
+
+            4. 출력 연결만 해제하고 입력 연결은 유지한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=[("outputX", None)]
+                )
+
+            arm_length_md.outputX에서 나가는 모든 연결을 해제한다.
+
+            5. 입력과 출력 목록을 모두 None으로 지정한다.
+
+                result = self._break_connect_node(
+                    node="arm_length_md",
+                    method_name="build",
+                    brk_sources_list=None,
+                    brk_destionation_list=None
+                )
+
+            노드 정보만 반환하며 어떠한 연결도 해제하지 않는다.
+
+        연결 목록 자체가 None 또는 빈 리스트이면 해당 방향은 처리하지 않는다.
+        튜플 안의 None은 외부 플러그 위치에만 사용한다.
+        자동 탐색 시 연결이 없으면 건너뛴다. 항목별 검증이나 해제에 실패하면
+        error에 기록하고 다음 항목을 계속 처리한다.
+        """
+        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
+            raise ValueError( u"> chainConnectManager.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
+
+        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
+        if not len(node_matches) == 1:
+            raise ValueError( u"> chainConnectManager.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
+
+        for arg_name, items in (
+            ("brk_sources_list", brk_sources_list),
+            ("brk_destionation_list", brk_destionation_list),
+        ):
+            if items is not None and not isinstance(items, list):
+                raise ValueError( u"> chainConnectManager.{} : {}는 list 자료형이어야 합니다.".format(method_name, arg_name) )
+
+        node = node_matches[0]
+        print_result = {
+            "name": node,
+            "node_type": cmds.nodeType(node),
+            "break_sources": [],
+            "braek_destinations": [],
+            "error": [],
+        }
+
+        def _exist_dot(item):
+            return isinstance(item, self.string_type) and "." in item
+
+        def record_error(error):
+            message = u"> chainConnectManager.{} : 오류 내용 {}".format(method_name, error)
+            print_result["error"].append(message)
+
+        for source_item in brk_sources_list or []:
+            try:
+                if not isinstance(source_item, (tuple, list)) or not len(source_item) == 2:
+                    raise ValueError( u"brk_sources_list : {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
+                source_plug, node_attr = source_item
+                node_plug = "{}.{}".format(node, node_attr)
+                if not cmds.objExists(node_plug):
+                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
+
+                if source_plug is None:
+                    break_sources = cmds.listConnections(node_plug, s=True, d=False, p=True) or []
+                elif _exist_dot(source_plug) and cmds.objExists(source_plug):
+                    break_sources = [source_plug]
+                else:
+                    raise ValueError(u"{}는 유효한 외부 출력 플러그가 아닙니다.".format(source_plug))
+            except (RuntimeError, TypeError, ValueError) as error:
+                record_error(error)
+                continue
+
+            for break_source in break_sources:
+                try:
+                    cmds.disconnectAttr(break_source, node_plug)
+                except RuntimeError as error:
+                    record_error(error)
+                else:
+                    print_result["break_sources"].append(break_source)
+
+        for destination_item in brk_destionation_list or []:
+            try:
+                if not isinstance(destination_item, (tuple, list)) or not len(destination_item) == 2:
+                    raise ValueError( u"brk_destionation_list : {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
+                node_attr, destination_plug = destination_item
+                node_plug = "{}.{}".format(node, node_attr)
+                if not cmds.objExists(node_plug):
+                    raise ValueError(u"{}는 존재하지 않습니다.".format(node_plug))
+
+                if destination_plug is None:
+                    break_destionations = cmds.listConnections(node_plug, s=False, d=True, p=True) or []
+                elif _exist_dot(destination_plug) and cmds.objExists(destination_plug):
+                    break_destionations = [destination_plug]
+                else:
+                    raise ValueError(u"{}는 유효한 외부 입력 플러그가 아닙니다.".format(destination_plug))
+            except (RuntimeError, TypeError, ValueError) as error:
+                record_error(error)
+                continue
+
+            for break_destionation in break_destionations:
+                try:
+                    cmds.disconnectAttr(node_plug, break_destionation)
+                except RuntimeError as error:
+                    record_error(error)
+                else:
+                    print_result["braek_destinations"].append(break_destionation)
+
+        return print_result
+
+    def _set_attr_connect_node(self, node, method_name, set_value_dict=None,
+                               cnt_source_list=None, cnt_destination_list=None):
+        """기존 Maya 노드의 속성값을 설정하고 입력과 출력을 연결한다.
+
+        속성값, 입력 연결, 출력 연결 순서로 작업한다. 연결할 때 대상 속성에
+        기존 입력이 있으면 새 입력으로 교체한다. 개별 작업이 실패하면
+        오류를 결과에 남기고 다음 항목을 처리한다.
+
+        Args:
+            node (str): 씬에 존재하는 노드 이름. 이름이 겹치면 전체 경로를 전달한다.
+            method_name (str): 오류 메시지에 표시할 호출자 이름.
+            set_value_dict (dict, optional): 이 노드의 속성 이름을 키로 쓴다.
+                각 값은 {"value": 값}이고 Maya 타입이 필요하면 "type"을 추가한다.
+                예를 들어 {"input1": {"value": (1, 2, 3), "type": "float3"}}.
+            cnt_source_list (list, optional): (외부 출력 플러그, 이 노드 입력 속성)
+                쌍의 목록. 예를 들어 [("rig_CTRL.scaleX", "input2X")].
+            cnt_destination_list (list, optional): (이 노드 출력 속성, 외부 입력 플러그)
+                쌍의 목록. 예를 들어 [("outputX", "arm_JNT.translateX")].
+
+        Returns:
+            tuple: (node, print_result). 결과에는 노드 이름과 타입, 설정한 값,
+                입력과 출력 연결, 오류 목록이 들어 있다. sources와 destinations는
+                출발 플러그마다 연결에 성공한 대상 플러그를 리스트로 기록한다.
+                연결 요청이 없어도 같은 형식으로 반환한다.
+
+        Raises:
+            ValueError: node가 씬에 있는 노드 하나를 가리키지 않을 때.
+            TypeError: 속성 설정 계획이 딕셔너리가 아니거나 연결 계획이 목록이 아닐 때.
+
+        Example:
+            node, result = self._set_attr_connect_node(
+                node="shoulder1_scale_PMA",
+                method_name="build_plusMinusAverage_scale",
+                set_value_dict={"operation": {"value": 1}},
+                cnt_source_list=[("fkik_shoulder.scale", "input3D[0]")],
+                cnt_destination_list=[("output3D", "detail_shoulder1.scale")]
+            )
+            if result["error"]:
+                raise RuntimeError(u"\\n".join(result["error"]))
+
+        설정값, 입력 연결, 출력 연결은 각각 None을 지정하여 생략할 수 있다.
+        오류가 발생해도 이전에 성공한 작업은 되돌리지 않는다.
+        """
+        if not isinstance(node, self.string_type) or not node.strip() or "." in node:
+            raise ValueError( u"> chainConnectManager.{} : {}는 노드 이름이어야 합니다.".format(method_name, node) )
+        node_matches = cmds.ls(node, long=True, objectsOnly=True) or []
+        if not len(node_matches) == 1:
+            raise ValueError( u"> chainConnectManager.{} : 씬에서 {} 노드를 하나로 찾을 수 없습니다.".format(method_name, node) )
+        self._validate_attr_connect_options(method_name, set_value_dict, cnt_source_list, cnt_destination_list)
+
+        print_result = {
+            "name": node,
+            "node_type": cmds.nodeType(node_matches[0]),
+            "set_attr": {},
+            "sources": {},
+            "destinations": {},
+            "error": [],
+        }
+        compound_types = (
+            "double2", "double3",
+            "float2", "float3",
+            "long2", "long3",
+            "short2", "short3",
+        )
+
+        def record_error(error):
+            message = u"> chainConnectManager.{} : 오류 내용 {}".format(method_name, error)
+            print(message)
+            print_result["error"].append(message)
+
+        # 속성값을 먼저 설정해 연결 전의 초기값을 지정한다.
+        for input_attr, attr_data in (set_value_dict or {}).items():
+            try:
+                if not isinstance(attr_data, dict):
+                    raise TypeError(u"{} : dict 자료형이어야 합니다.".format(input_attr))
+                if "value" not in attr_data:
+                    raise ValueError(u"{} : value가 정의되지 않았습니다.".format(input_attr))
+
+                set_value = attr_data["value"]
+                set_type = attr_data.get("type")
+                flags = {"type": set_type} if set_type else {}
+                key_data = "{}.{}".format(node, input_attr)
+                if set_type in compound_types:
+                    cmds.setAttr(key_data, *set_value, **flags)
+                else:
+                    cmds.setAttr(key_data, set_value, **flags)
+                print_result["set_attr"][key_data] = set_value
+            except Exception as error:
+                record_error(error)
+
+        # 외부 출력은 전체 플러그로 받고, 이 노드의 입력에는 이름과 점을 붙인다.
+        for source_item in cnt_source_list or []:
+            try:
+                if not isinstance(source_item, (list, tuple)) or not len(source_item) == 2:
+                    raise ValueError( u"cnt_source_list: {}는 (외부 출력 플러그, 입력 속성) 쌍이어야 합니다.".format(source_item) )
+                source_obj_attr, node_attr = source_item
+                value_data = "{}.{}".format(node, node_attr)
+                cmds.connectAttr(source_obj_attr, value_data, force=True)
+                print_result["sources"].setdefault(source_obj_attr, []).append(value_data)
+            except Exception as error:
+                record_error(error)
+
+        # 이 노드의 출력에는 이름과 점을 붙이고, 외부 입력은 전달받은 플러그를 쓴다.
+        for destination_item in cnt_destination_list or []:
+            try:
+                if not isinstance(destination_item, (list, tuple)) or not len(destination_item) == 2:
+                    raise ValueError( u"cnt_destination_list: {}는 (출력 속성, 외부 입력 플러그) 쌍이어야 합니다.".format(destination_item) )
+                output_attr, destination = destination_item
+                key_out_data = "{}.{}".format(node, output_attr)
+                cmds.connectAttr(key_out_data, destination, force=True)
+                print_result["destinations"].setdefault(key_out_data, []).append(destination)
+            except Exception as error:
+                record_error(error)
+
+        return node, print_result
+
+    def _validate_attr_connect_options(self, method_name, set_value_dict, cnt_source_list, cnt_destination_list):
+        """속성 설정 계획과 입출력 연결 계획의 컨테이너 자료형을 검사한다.
+
+        _create_node()에서 노드 생성 전에, _set_attr_connect_node()에서 속성 및
+        연결 처리 전에 사용한다. None은 해당 작업을 생략하겠다는 뜻이다.
+
+        Args:
+            method_name (str): 오류 메시지에 표시할 호출 메서드 이름.
+            set_value_dict (dict or None): 현재 노드의 속성별 값 설정 딕셔너리.
+            cnt_source_list (list or None): (외부 출력 플러그, 현재 노드 입력 속성) 목록.
+            cnt_destination_list (list or None): (현재 노드 출력 속성, 외부 입력 플러그) 목록.
+
+        Returns:
+            None: 설정 및 연결 계획의 자료형이 올바른 경우.
+
+        Raises:
+            TypeError: None이 아닌 입력이 지정된 자료형에 해당하지 않는 경우.
+
+        Example:
+            self._validate_attr_connect_options(
+                "build_plusMinusAverage_scale",
+                {"operation": {"value": 1}},
+                [("fkik_shoulder.scale", "input3D[0]")],
+                [("output3D", "detail_shoulder1.scale")]
+            )
+
+        개별 속성명, 설정값 및 연결 쌍의 내용은 실제 처리 메서드에서 검사한다.
+        """
+        validation_data = (
+            ("set_value_dict", set_value_dict, dict),
+            ("cnt_source_list", cnt_source_list, list),
+            ("cnt_destination_list", cnt_destination_list, list),
+        )
+        for arg_name, arg_value, arg_type in validation_data:
+            if arg_value is not None and not isinstance(arg_value, arg_type):
+                raise TypeError( u"> chainConnectManager.{} : {}는 {} 자료형이어야 합니다.".format(method_name, arg_name, arg_type.__name__) )
+
 
